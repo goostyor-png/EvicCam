@@ -1,0 +1,2172 @@
+--[[
+	EPIC FIRST PERSON  |  R6 & R15  |  Mobile + PC  |  v2.0
+	LocalScript. Положи в StarterPlayer > StarterPlayerScripts. Больше ничего настраивать не нужно.
+
+	Возможности:
+	  1. Камера от первого лица (Scriptable), тело поворачивается за камерой, голова и аксессуары скрыты.
+	     При взгляде вниз камера выдвигается вперёд, а корпус отклоняется так, чтобы не перекрывать обзор.
+	  2. Реалистичный звук по материалам поверхности (все Enum.Material), звуки паркура, дыхания, сердцебиения и UI.
+	  3. Движение: плавный Turn-in-Place (переступание на месте), адаптация ног и корпуса к склонам/лестницам,
+	     реалистичный FreeLook головой (±105°), мягкое отведение рук у стен, выносливость с 3 стадиями усталости.
+	  4. Паркур (R6 и R15): Подкат (с ускорением под горку), Перелезание / Мантлинг, Бег и отскок от стен,
+	     Вис на уступе + перебирание руками + мини-игра на баланс при подъёме, Кувырок при падении, Цепочка инерции.
+	  5. Управление:
+	     - Телефон: плавающий стик, свайп-обзор, Прыжок, Присед/Подкат, Спринт, Рывок, Зум, FreeLook, Фонарик, Действие (E), Настройки.
+	     - ПК: WASD, Space, C/Ctrl (Присед/Подкат), Shift (Спринт), Q (Рывок), Z/ПКМ (Зум), Alt (FreeLook), F (Фонарик), E (Действие), M/Tab (Настройки), V (Курсор).
+]]
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UIS              = game:GetService("UserInputService")
+local TweenService     = game:GetService("TweenService")
+local Workspace        = game:GetService("Workspace")
+local SoundService     = game:GetService("SoundService")
+local ProximityService = game:GetService("ProximityPromptService")
+
+local LP  = Players.LocalPlayer
+local Cam = Workspace.CurrentCamera
+local V3, V2, CF, ANG = Vector3.new, Vector2.new, CFrame.new, CFrame.Angles
+local PI, sin, cos, abs, noise = math.pi, math.sin, math.cos, math.abs, math.noise
+local rand = math.random
+
+-- ============================================================ НАСТРОЙКИ
+local CFG = {
+	FOV          = 80,
+	FOV_SPRINT   = 11,
+	FOV_ZOOM     = 42,
+	SENS         = 0.0050,   -- радиан на пиксель свайпа
+	SMOOTHNESS   = 0.35,     -- 0 = резкий отклик, 1 = максимально плавная кинематографичная камера
+	INVERT_Y     = false,
+	PITCH_LIMIT  = math.rad(86),
+	SHAKE        = 1.0,      -- общий множитель тряски (0..1.5)
+	SPRINT_MULT  = 1.42,
+	CROUCH_SPEED = 0.44,
+	EYE_FORWARD  = 0.42,
+	EYE_DOWN_FWD = 0.58,
+	EYE_DOWN_UP  = 0.11,
+	CROSSHAIR    = true,
+	ACCENT       = Color3.fromRGB(92, 236, 214),
+
+	-- Паркур
+	SLIDE_SPEED     = 42,
+	SLIDE_TIME      = 0.68,
+	SLIDE_COOLDOWN  = 0.45,
+	DASH_SPEED      = 54,
+	DASH_TIME       = 0.18,
+	DASH_COOLDOWN   = 1.15,
+	VAULT_MIN_H     = 1.1,
+	VAULT_MAX_H     = 5.2,
+	WALLRUN_TIME    = 1.45,
+	WALLRUN_SPEED   = 29,
+	WALLRUN_GRAV    = 3.5,
+	WALLJUMP_UP     = 42,
+	WALLJUMP_OUT    = 34,
+	ROLL_FALL_SPEED = 46,
+
+	-- Стамина
+	STAMINA_MAX      = 100,
+	STAMINA_SPRINT   = 7.2,
+	STAMINA_WALLRUN  = 10.0,
+	STAMINA_LEDGE    = 7.5,
+	STAMINA_REGEN    = 17.0,
+	STAMINA_CROUCH_R = 25.0,
+
+	-- Фонарик
+	FLASHLIGHT_RANGE = 68,
+	FLASHLIGHT_ANGLE = 52,
+}
+
+-- ============================================================ РЕАЛЬНЫЕ ЗВУКИ (Roblox Creator Store IDs)
+local MAT_SOUNDS = {
+	[Enum.Material.Grass]         = { "rbxassetid://9064714296", "rbxassetid://7003103812", "rbxassetid://3477461956" },
+	[Enum.Material.LeafyGrass]    = { "rbxassetid://9064714296", "rbxassetid://3477461956" },
+	[Enum.Material.Metal]         = { "rbxassetid://9064974448", "rbxassetid://3477114901", "rbxassetid://379482691" },
+	[Enum.Material.DiamondPlate]  = { "rbxassetid://9064974448", "rbxassetid://3477114901" },
+	[Enum.Material.CorrodedMetal] = { "rbxassetid://4871517596", "rbxassetid://3477114901" },
+	[Enum.Material.Pebble]        = { "rbxassetid://9064853890", "rbxassetid://3190903775" },
+	[Enum.Material.Ground]        = { "rbxassetid://9064853890", "rbxassetid://9064714296" },
+	[Enum.Material.Wood]          = { "rbxassetid://9064822808", "rbxassetid://174216216" },
+	[Enum.Material.WoodPlanks]    = { "rbxassetid://9065052688", "rbxassetid://9126931417" },
+	[Enum.Material.Plastic]       = { "rbxassetid://9065069004" },
+	[Enum.Material.SmoothPlastic] = { "rbxassetid://9065069004" },
+	[Enum.Material.Granite]       = { "rbxassetid://9065069004", "rbxassetid://9048713108" },
+	[Enum.Material.Marble]        = { "rbxassetid://833564121", "rbxassetid://9065069004" },
+	[Enum.Material.Sand]          = { "rbxassetid://9126733408", "rbxassetid://944090255", "rbxassetid://336575096" },
+	[Enum.Material.Sandstone]     = { "rbxassetid://9048713108", "rbxassetid://9126733408" },
+	[Enum.Material.Salt]          = { "rbxassetid://9126733408" },
+	[Enum.Material.Concrete]      = { "rbxassetid://9048713108", "rbxassetid://3190903775", "rbxassetid://481215525" },
+	[Enum.Material.Brick]         = { "rbxassetid://9048713108", "rbxassetid://3190903775" },
+	[Enum.Material.Cobblestone]   = { "rbxassetid://9048713108", "rbxassetid://3190903775" },
+	[Enum.Material.Asphalt]       = { "rbxassetid://5446226292", "rbxassetid://9048713108" },
+	[Enum.Material.Pavement]      = { "rbxassetid://2599401908", "rbxassetid://9048713108" },
+	[Enum.Material.Basalt]        = { "rbxassetid://9048713108", "rbxassetid://9064853890" },
+	[Enum.Material.Rock]          = { "rbxassetid://9048713108", "rbxassetid://9064853890" },
+	[Enum.Material.Limestone]     = { "rbxassetid://9048713108" },
+	[Enum.Material.CrackedLava]   = { "rbxassetid://9048713108" },
+	[Enum.Material.Slate]         = { "rbxassetid://6514572237", "rbxassetid://944075408" },
+	[Enum.Material.Fabric]        = { "rbxassetid://4981969796" },
+	[Enum.Material.Foil]          = { "rbxassetid://4981969796" },
+	[Enum.Material.ForceField]    = { "rbxassetid://4981969796" },
+	[Enum.Material.Glass]         = { "rbxassetid://944075408" },
+	[Enum.Material.Neon]          = { "rbxassetid://944075408" },
+	[Enum.Material.Ice]           = { "rbxassetid://138214900" },
+	[Enum.Material.Glacier]       = { "rbxassetid://138214900", "rbxassetid://9126732128" },
+	[Enum.Material.Mud]           = { "rbxassetid://6361856730" },
+	[Enum.Material.Snow]          = { "rbxassetid://9126732128", "rbxassetid://10787645847" },
+	[Enum.Material.Water]         = { "rbxassetid://9126195782" },
+}
+local DEFAULT_STEP = { "rbxassetid://9048713108", "rbxassetid://3190903775" }
+
+local SFX_ID = {
+	JUMP       = "rbxassetid://157626116",
+	CLOTH      = "rbxassetid://4458759938",
+	WHOOSH     = "rbxassetid://624706518",
+	DASH       = "rbxassetid://15183262517",
+	SLIDE      = "rbxassetid://74289218076842",
+	FLASHLIGHT = "rbxassetid://9114480705",
+	BREATH     = "rbxassetid://5522914629",
+	HEARTBEAT  = "rbxassetid://9043365993",
+	UI_CLICK   = "rbxassetid://14265187523",
+}
+
+-- ============================================================ УТИЛИТЫ
+local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
+local function lerp(a, b, t) return a + (b - a) * t end
+local function damp(rate, dt) return 1 - math.exp(-rate * dt) end
+local function sstep(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+local function approach(cur, on, rate, dt) return lerp(cur, on and 1 or 0, damp(rate, dt)) end
+
+local function mk(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+
+-- ============================================================ ПРУЖИНА
+local Spring = {}
+Spring.__index = Spring
+function Spring.new(k, d)
+	local z = V3(0, 0, 0)
+	return setmetatable({ k = k, d = d, x = z, v = z, target = z }, Spring)
+end
+function Spring:push(v) self.v = self.v + v end
+function Spring:step(dt)
+	local h = dt / 3
+	for _ = 1, 3 do
+		local a = (self.target - self.x) * self.k - self.v * self.d
+		self.v = self.v + a * h
+		self.x = self.x + self.v * h
+	end
+	return self.x
+end
+
+-- ============================================================ АУДИО ДВИЖОК
+local audioFolder = mk("Folder", { Name = "EpicFP_Audio" }, SoundService)
+local breathSound = mk("Sound", { SoundId = SFX_ID.BREATH, Looped = true, Volume = 0, PlaybackSpeed = 1.0 }, audioFolder)
+local heartSound  = mk("Sound", { SoundId = SFX_ID.HEARTBEAT, Looped = true, Volume = 0, PlaybackSpeed = 1.0 }, audioFolder)
+breathSound:Play()
+heartSound:Play()
+
+local function playSFX(id, vol, pitch, parent)
+	if not id then return end
+	local s = mk("Sound", {
+		SoundId = id,
+		Volume = vol or 0.5,
+		PlaybackSpeed = pitch or 1,
+		RollOffMinDistance = 8,
+		RollOffMaxDistance = 45,
+	}, parent or audioFolder)
+	s:Play()
+	s.Ended:Once(function() s:Destroy() end)
+	task.delay(4, function() if s and s.Parent then s:Destroy() end end)
+end
+
+-- ============================================================ СОСТОЯНИЕ
+local function freshState()
+	return {
+		yaw = 0, pitch = 0, camYaw = 0, camPitch = 0, bodyYaw = 0, headYaw = 0,
+		yawRate = 0, pitchRate = 0, lookDX = 0, lookDY = 0,
+		stickX = 0, stickY = 0, jumpHeld = false,
+		crouch = false, sprint = false, sprintIdle = 0,
+		zoom = false, zoomW = 0, flashlight = false, freeLook = false,
+		settingsOpen = false, mouseUnlocked = false,
+		spd = 0, vf = 0, vs = 0, vy = 0, dirF = 0, dirS = 0, fa = 1, af = 0, as = 0, lastVf = 0, lastVs = 0,
+		moveW = 0, runK = 0, sprintK = 0, crouchW = 0, airW = 0, riseK = 0, airT = 0, peakFall = 0,
+		phase = 0, stepIdx = 0, jumpLeg = 1, lastLand = -10,
+		seatW = 0, climbW = 0, swimW = 0, toolW = 0, deadW = 0, dead = false, locked = false,
+		cph = 0, sph = 0, rumble = 0, fovKick = 0, hp = 1, t = 0,
+
+		-- Новые системы
+		stamina = CFG.STAMINA_MAX, staminaRegenCD = 0, exhausted = false,
+		slopeUp = 0, slopeDown = 0, wallBraceW = 0,
+		turnShuffleT = 0, turnDir = 1,
+
+		-- Паркур
+		slideT = 0, slideCD = -10, slideDir = V3(0, 0, -1), slideW = 0,
+		dashT = 0, dashCD = -10, dashDir = V3(0, 0, -1), airDashUsed = false, dashW = 0,
+		vaultT = 0, vaultDur = 0.32, vaultStart = V3(), vaultEnd = V3(), vaultW = 0, vaultKind = "vault",
+		wallSide = 0, wallT = 0, wallCD = -10, wallNormal = V3(), lastWallInst = nil, wallW = 0,
+		rollT = 0, rollDur = 0.46, rollW = 0,
+		airMomentum = V3(0, 0, 0),
+
+		-- Вис на уступе и мини-игра
+		ledgeHang = false, ledgeCD = -10, ledgePos = V3(), ledgeNormal = V3(), ledgeW = 0, shimmyPh = 0,
+		mgActive = false, mgCursor = 0, mgDir = 1, mgSpeed = 1.65, mgZoneStart = 0.36, mgZoneWidth = 0.28,
+
+		landS = Spring.new(120, 11), jumpS = Spring.new(90, 9),
+		sway = Spring.new(70, 10), recoil = Spring.new(180, 13),
+		sh = {
+			step    = { pos = Spring.new(240, 17), rot = Spring.new(200, 16) },
+			jump    = { pos = Spring.new(70, 9),   rot = Spring.new(60, 8)   },
+			land    = { pos = Spring.new(110, 10), rot = Spring.new(95, 9)   },
+			crouch  = { pos = Spring.new(55, 9),   rot = Spring.new(50, 8)   },
+			hit     = { pos = Spring.new(320, 16), rot = Spring.new(280, 14) },
+			motion  = { pos = Spring.new(40, 8),   rot = Spring.new(38, 7)   },
+			tool    = { pos = Spring.new(260, 18), rot = Spring.new(220, 15) },
+			parkour = { pos = Spring.new(140, 12), rot = Spring.new(120, 11) },
+		},
+	}
+end
+
+local S = freshState()
+local C = {}
+local setCrouch, setSprint, doJump, doDash, setZoom, setFlashlight, toggleSettings, triggerInteract
+
+-- ============================================================ GUI
+local ACC   = CFG.ACCENT
+local WHITE = Color3.new(1, 1, 1)
+local DARK  = Color3.fromRGB(12, 14, 20)
+local PANEL = Color3.fromRGB(16, 19, 27)
+local ACC_D = Color3.fromRGB(14, 56, 52)
+local TI    = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local gui = mk("ScreenGui", {
+	Name = "EpicFP_Controls", ResetOnSpawn = false, DisplayOrder = 50,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true,
+})
+local root = mk("Frame", { Name = "Root", BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1) }, gui)
+local touchLayer = mk("Frame", { Name = "TouchLayer", BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1) }, root)
+touchLayer.Visible = UIS.TouchEnabled
+gui.Parent = LP:WaitForChild("PlayerGui")
+
+-- Виньетка усталости
+local vignette = mk("Frame", {
+	Name = "FatigueVignette", BackgroundColor3 = Color3.fromRGB(140, 18, 28),
+	BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 1,
+}, root)
+mk("UIGradient", {
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.55, 0.85),
+		NumberSequenceKeypoint.new(1, 0),
+	}),
+	Rotation = 90,
+}, vignette)
+
+local function circle(parent, props)
+	props.BorderSizePixel = 0
+	local f = mk("Frame", props, parent)
+	mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, f)
+	return f
+end
+
+-- Стик
+local stickBase = circle(touchLayer, {
+	Name = "Stick", AnchorPoint = V2(0.5, 0.5), BackgroundColor3 = DARK, BackgroundTransparency = 0.55,
+	Size = UDim2.fromOffset(120, 120),
+})
+local stickStroke = mk("UIStroke", { Color = WHITE, Transparency = 0.72, Thickness = 2 }, stickBase)
+local ring = circle(stickBase, {
+	AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.64, 0.64),
+	BackgroundTransparency = 1,
+})
+mk("UIStroke", { Color = WHITE, Transparency = 0.88, Thickness = 1.5 }, ring)
+for _, p in ipairs({ { 0.5, 0.1 }, { 0.5, 0.9 }, { 0.1, 0.5 }, { 0.9, 0.5 } }) do
+	circle(stickBase, {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(p[1], p[2]), Size = UDim2.fromScale(0.06, 0.06),
+		BackgroundColor3 = WHITE, BackgroundTransparency = 0.55,
+	})
+end
+local thumb = circle(stickBase, {
+	AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.44, 0.44),
+	BackgroundColor3 = WHITE, BackgroundTransparency = 0.12,
+})
+mk("UIGradient", {
+	Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(176, 190, 204)), Rotation = 90,
+}, thumb)
+local thumbStroke = mk("UIStroke", { Color = WHITE, Transparency = 0.5, Thickness = 2 }, thumb)
+
+-- Иконки из примитивов
+local function bar(parent, cx, cy, w, h, rot)
+	local f = mk("Frame", {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(cx, cy), Size = UDim2.fromScale(w, h),
+		Rotation = rot, BackgroundColor3 = WHITE, BorderSizePixel = 0,
+	}, parent)
+	mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, f)
+	return f
+end
+local function chevron(parent, bars, cx, apexY, up, len, th)
+	local d = len * 0.3536
+	local dy = up and d or -d
+	bars[#bars + 1] = bar(parent, cx - d, apexY + dy, len, th, up and -45 or 45)
+	bars[#bars + 1] = bar(parent, cx + d, apexY + dy, len, th, up and 45 or -45)
+end
+local function jumpIcon(f)
+	local b = {}
+	chevron(f, b, 0.5, 0.30, true, 0.34, 0.085)
+	b[#b + 1] = bar(f, 0.5, 0.56, 0.085, 0.36, 0)
+	return b
+end
+local function crouchIcon(f)
+	local b = {}
+	chevron(f, b, 0.5, 0.62, false, 0.36, 0.085)
+	b[#b + 1] = bar(f, 0.5, 0.76, 0.40, 0.075, 0)
+	return b
+end
+local function sprintIcon(f)
+	local b = {}
+	chevron(f, b, 0.5, 0.28, true, 0.32, 0.08)
+	chevron(f, b, 0.5, 0.50, true, 0.32, 0.08)
+	return b
+end
+local function dashIcon(f)
+	local b = {}
+	b[#b + 1] = bar(f, 0.40, 0.40, 0.28, 0.085, 45)
+	b[#b + 1] = bar(f, 0.40, 0.60, 0.28, 0.085, -45)
+	b[#b + 1] = bar(f, 0.62, 0.40, 0.28, 0.085, 45)
+	b[#b + 1] = bar(f, 0.62, 0.60, 0.28, 0.085, -45)
+	return b
+end
+local function zoomIcon(f)
+	local b = {}
+	local c = circle(f, {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.45, 0.45),
+		Size = UDim2.fromScale(0.38, 0.38), BackgroundTransparency = 1,
+	})
+	b.ringStroke = mk("UIStroke", { Color = WHITE, Thickness = 2 }, c)
+	b[#b + 1] = bar(f, 0.67, 0.67, 0.24, 0.085, 45)
+	return b
+end
+local function lightIcon(f)
+	local b = {}
+	b[#b + 1] = bar(f, 0.5, 0.60, 0.14, 0.30, 0)
+	b[#b + 1] = bar(f, 0.5, 0.39, 0.32, 0.12, 0)
+	b[#b + 1] = bar(f, 0.34, 0.24, 0.16, 0.06, 55)
+	b[#b + 1] = bar(f, 0.50, 0.21, 0.16, 0.06, 90)
+	b[#b + 1] = bar(f, 0.66, 0.24, 0.16, 0.06, 125)
+	return b
+end
+local function eyeIcon(f)
+	local b = {}
+	b[#b + 1] = bar(f, 0.5, 0.38, 0.48, 0.075, 16)
+	b[#b + 1] = bar(f, 0.5, 0.62, 0.48, 0.075, -16)
+	local c = circle(f, {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.22, 0.22), BackgroundColor3 = WHITE,
+	})
+	b[#b + 1] = c
+	return b
+end
+local function interactIcon(f)
+	local b = {}
+	-- Буква E из полосок
+	b[#b + 1] = bar(f, 0.36, 0.50, 0.09, 0.42, 0)
+	b[#b + 1] = bar(f, 0.52, 0.33, 0.28, 0.08, 0)
+	b[#b + 1] = bar(f, 0.50, 0.50, 0.24, 0.08, 0)
+	b[#b + 1] = bar(f, 0.52, 0.67, 0.28, 0.08, 0)
+	return b
+end
+
+local btn = {}
+local function paint(b)
+	local on = b.active or b.pressed
+	local col = on and ACC or WHITE
+	if b.cooldown then col = Color3.fromRGB(130, 138, 150) end
+	for k, br in pairs(b.bars) do
+		if k == "ringStroke" then
+			TweenService:Create(br, TI, { Color = col }):Play()
+		elseif typeof(br) == "Instance" then
+			TweenService:Create(br, TI, { BackgroundColor3 = col }):Play()
+		end
+	end
+	TweenService:Create(b.frame, TI, {
+		BackgroundTransparency = b.cooldown and 0.68 or (on and 0.28 or 0.5),
+		BackgroundColor3 = on and ACC_D or DARK,
+	}):Play()
+	TweenService:Create(b.stroke, TI, { Color = col, Transparency = on and 0.15 or 0.68 }):Play()
+	TweenService:Create(b.scale, TI, { Scale = b.pressed and 0.9 or 1 }):Play()
+end
+
+local function makeButton(name, iconFn, parentLayer)
+	local f = circle(parentLayer or touchLayer, {
+		Name = name, AnchorPoint = V2(0.5, 0.5), BackgroundColor3 = DARK, BackgroundTransparency = 0.5,
+		Size = UDim2.fromOffset(80, 80),
+	})
+	local b = {
+		frame = f, active = false, pressed = false, cooldown = false,
+		stroke = mk("UIStroke", { Color = WHITE, Transparency = 0.68, Thickness = 2 }, f),
+		scale = mk("UIScale", { Scale = 1 }, f),
+	}
+	b.bars = iconFn(f)
+	btn[name] = b
+	return b
+end
+
+makeButton("jump", jumpIcon)
+makeButton("crouch", crouchIcon)
+makeButton("sprint", sprintIcon)
+makeButton("dash", dashIcon)
+makeButton("zoom", zoomIcon)
+makeButton("light", lightIcon)
+makeButton("freelook", eyeIcon)
+makeButton("interact", interactIcon)
+
+-- Прицел + полоска стамины
+local crossDot, crossRing, crossRingStroke
+if CFG.CROSSHAIR then
+	crossDot = circle(root, {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(4, 4),
+		BackgroundColor3 = WHITE, BackgroundTransparency = 0.25, ZIndex = 4,
+	})
+	mk("UIStroke", { Color = DARK, Transparency = 0.45, Thickness = 1 }, crossDot)
+	crossRing = circle(root, {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 18),
+		BackgroundTransparency = 1, ZIndex = 4,
+	})
+	crossRingStroke = mk("UIStroke", { Color = WHITE, Transparency = 0.72, Thickness = 1.2 }, crossRing)
+end
+
+-- Полоска выносливости (появляется только когда тратится стамина)
+local stamBg = mk("Frame", {
+	Name = "StaminaBar", AnchorPoint = V2(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 32),
+	Size = UDim2.fromOffset(84, 4), BackgroundColor3 = DARK, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 4,
+}, root)
+mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, stamBg)
+local stamFill = mk("Frame", {
+	Size = UDim2.fromScale(1, 1), BackgroundColor3 = ACC, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 5,
+}, stamBg)
+mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, stamFill)
+
+-- Мини-игра подъёма с уступа
+local mgFrame = mk("Frame", {
+	Name = "LedgeMiniGame", AnchorPoint = V2(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.62, 0),
+	Size = UDim2.fromOffset(220, 26), BackgroundColor3 = PANEL, BackgroundTransparency = 0.15,
+	BorderSizePixel = 0, Visible = false, ZIndex = 20,
+}, root)
+mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, mgFrame)
+mk("UIStroke", { Color = WHITE, Transparency = 0.6, Thickness = 1.5 }, mgFrame)
+local mgZone = mk("Frame", {
+	AnchorPoint = V2(0, 0.5), Position = UDim2.fromScale(0.36, 0.5), Size = UDim2.fromScale(0.28, 0.68),
+	BackgroundColor3 = Color3.fromRGB(72, 232, 160), BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 21,
+}, mgFrame)
+mk("UICorner", { CornerRadius = UDim.new(0.4, 0) }, mgZone)
+local mgCursor = mk("Frame", {
+	AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.1, 0.5), Size = UDim2.fromOffset(6, 22),
+	BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 22,
+}, mgFrame)
+mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, mgCursor)
+local mgLabel = mk("TextLabel", {
+	AnchorPoint = V2(0.5, 1), Position = UDim2.new(0.5, 0, 0, -6), Size = UDim2.fromOffset(240, 20),
+	BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 12,
+	TextColor3 = WHITE, Text = "ПОЙМАЙ БАЛАНС (ПРОБЕЛ / ТАП)", ZIndex = 22,
+}, mgFrame)
+
+-- ============================================================ МЕНЮ НАСТРОЕК (ШЕСТЕРЁНКА + ПЛАВНЫЕ ПОЛЗУНКИ)
+local gearBtn = mk("TextButton", {
+	Name = "SettingsBtn", AnchorPoint = V2(1, 0), Position = UDim2.new(1, -18, 0, 18),
+	Size = UDim2.fromOffset(42, 42), BackgroundColor3 = DARK, BackgroundTransparency = 0.42,
+	Text = "⚙", Font = Enum.Font.GothamBold, TextSize = 20, TextColor3 = WHITE,
+	AutoButtonColor = false, ZIndex = 30,
+}, root)
+mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, gearBtn)
+local gearStroke = mk("UIStroke", { Color = WHITE, Transparency = 0.65, Thickness = 1.8 }, gearBtn)
+local gearScale = mk("UIScale", { Scale = 1 }, gearBtn)
+
+local backdrop = mk("TextButton", {
+	Name = "SettingsBackdrop", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0),
+	BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Visible = false, ZIndex = 35,
+}, root)
+
+local menuCard = mk("Frame", {
+	Name = "SettingsMenu", AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(330, 390), BackgroundColor3 = PANEL, BackgroundTransparency = 0.08,
+	BorderSizePixel = 0, Visible = false, ZIndex = 40,
+}, root)
+mk("UICorner", { CornerRadius = UDim.new(0, 18) }, menuCard)
+mk("UIStroke", { Color = WHITE, Transparency = 0.78, Thickness = 1.5 }, menuCard)
+local menuScale = mk("UIScale", { Scale = 0.88 }, menuCard)
+local menuPad = mk("UIPadding", {
+	PaddingTop = UDim.new(0, 18), PaddingBottom = UDim.new(0, 18),
+	PaddingLeft = UDim.new(0, 20), PaddingRight = UDim.new(0, 20),
+}, menuCard)
+
+local menuHeader = mk("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1, ZIndex = 41 }, menuCard)
+mk("TextLabel", {
+	Size = UDim2.new(1, -36, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+	TextSize = 17, TextColor3 = WHITE, TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "НАСТРОЙКИ КАМЕРЫ", ZIndex = 42,
+}, menuHeader)
+local closeBtn = mk("TextButton", {
+	AnchorPoint = V2(1, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(28, 28),
+	BackgroundColor3 = DARK, BackgroundTransparency = 0.4, Text = "✕",
+	Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = WHITE, AutoButtonColor = false, ZIndex = 42,
+}, menuHeader)
+mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, closeBtn)
+
+local menuList = mk("Frame", {
+	Position = UDim2.fromOffset(0, 44), Size = UDim2.new(1, 0, 1, -44), BackgroundTransparency = 1, ZIndex = 41,
+}, menuCard)
+mk("UIListLayout", { Padding = UDim.new(0, 12), SortOrder = Enum.SortOrder.LayoutOrder }, menuList)
+
+local activeSlider = nil
+local function addSlider(title, initPct, onChange, order)
+	local row = mk("Frame", { Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1, LayoutOrder = order, ZIndex = 42 }, menuList)
+	local lbl = mk("TextLabel", {
+		Size = UDim2.new(0.7, 0, 0, 20), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium,
+		TextSize = 13, TextColor3 = Color3.fromRGB(220, 228, 236), TextXAlignment = Enum.TextXAlignment.Left,
+		Text = title, ZIndex = 43,
+	}, row)
+	local valLbl = mk("TextLabel", {
+		AnchorPoint = V2(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.new(0.3, 0, 0, 20),
+		BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = ACC,
+		TextXAlignment = Enum.TextXAlignment.Right, Text = string.format("%d%%", math.floor(initPct * 100 + 0.5)), ZIndex = 43,
+	}, row)
+	local track = mk("Frame", {
+		Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, ZIndex = 43,
+	}, row)
+	local rail = mk("Frame", {
+		AnchorPoint = V2(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 6),
+		BackgroundColor3 = Color3.fromRGB(36, 42, 56), BorderSizePixel = 0, ZIndex = 43,
+	}, track)
+	mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, rail)
+	local fill = mk("Frame", {
+		Size = UDim2.fromScale(initPct, 1), BackgroundColor3 = ACC, BorderSizePixel = 0, ZIndex = 44,
+	}, rail)
+	mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, fill)
+	local knob = circle(rail, {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(initPct, 0.5), Size = UDim2.fromOffset(16, 16),
+		BackgroundColor3 = WHITE, ZIndex = 45,
+	})
+	local kScale = mk("UIScale", { Scale = 1 }, knob)
+
+	local function setVal(pct)
+		pct = clamp(pct, 0, 1)
+		TweenService:Create(fill, TweenInfo.new(0.06), { Size = UDim2.fromScale(pct, 1) }):Play()
+		TweenService:Create(knob, TweenInfo.new(0.06), { Position = UDim2.fromScale(pct, 0.5) }):Play()
+		valLbl.Text = string.format("%d%%", math.floor(pct * 100 + 0.5))
+		onChange(pct)
+	end
+
+	local hit = mk("TextButton", {
+		Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 46,
+	}, track)
+	hit.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			activeSlider = { rail = rail, set = setVal, kScale = kScale }
+			TweenService:Create(kScale, TI, { Scale = 1.25 }):Play()
+			local rel = (inp.Position.X - rail.AbsolutePosition.X) / math.max(rail.AbsoluteSize.X, 1)
+			setVal(rel)
+		end
+	end)
+end
+
+local function addToggle(title, initOn, onChange, order)
+	local row = mk("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = order, ZIndex = 42 }, menuList)
+	mk("TextLabel", {
+		Size = UDim2.new(0.75, 0, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium,
+		TextSize = 13, TextColor3 = Color3.fromRGB(220, 228, 236), TextXAlignment = Enum.TextXAlignment.Left,
+		Text = title, ZIndex = 43,
+	}, row)
+	local state = initOn
+	local sw = mk("TextButton", {
+		AnchorPoint = V2(1, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(46, 24),
+		BackgroundColor3 = state and ACC_D or Color3.fromRGB(36, 42, 56), Text = "", AutoButtonColor = false, ZIndex = 43,
+	}, row)
+	mk("UICorner", { CornerRadius = UDim.new(0.5, 0) }, sw)
+	local swStroke = mk("UIStroke", { Color = state and ACC or WHITE, Transparency = state and 0.2 or 0.75, Thickness = 1.5 }, sw)
+	local dot = circle(sw, {
+		AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(state and 0.74 or 0.26, 0.5),
+		Size = UDim2.fromOffset(16, 16), BackgroundColor3 = state and ACC or WHITE, ZIndex = 44,
+	})
+	sw.Activated:Connect(function()
+		state = not state
+		playSFX(SFX_ID.UI_CLICK, 0.35, 1.1)
+		TweenService:Create(dot, TI, { Position = UDim2.fromScale(state and 0.74 or 0.26, 0.5), BackgroundColor3 = state and ACC or WHITE }):Play()
+		TweenService:Create(sw, TI, { BackgroundColor3 = state and ACC_D or Color3.fromRGB(36, 42, 56) }):Play()
+		TweenService:Create(swStroke, TI, { Color = state and ACC or WHITE, Transparency = state and 0.2 or 0.75 }):Play()
+		onChange(state)
+	end)
+end
+
+addSlider("FOV (Угол обзора)", (CFG.FOV - 65) / 40, function(p) CFG.FOV = lerp(65, 105, p) end, 1)
+addSlider("Чувствительность", (CFG.SENS - 0.0015) / 0.0105, function(p) CFG.SENS = lerp(0.0015, 0.0120, p) end, 2)
+addSlider("Плавность обзора", CFG.SMOOTHNESS, function(p) CFG.SMOOTHNESS = p end, 3)
+addSlider("Тряска камеры", CFG.SHAKE / 1.5, function(p) CFG.SHAKE = lerp(0, 1.5, p) end, 4)
+addToggle("Инверсия оси Y", CFG.INVERT_Y, function(on) CFG.INVERT_Y = on end, 5)
+addToggle("Прицел по центру", CFG.CROSSHAIR, function(on)
+	CFG.CROSSHAIR = on
+	if crossDot then crossDot.Visible = on end
+	if crossRing then crossRing.Visible = on end
+end, 6)
+
+toggleSettings = function(force)
+	local nxt = force ~= nil and force or not S.settingsOpen
+	if nxt == S.settingsOpen then return end
+	S.settingsOpen = nxt
+	playSFX(SFX_ID.UI_CLICK, 0.4, nxt and 1.15 or 0.9)
+	if nxt then
+		backdrop.Visible = true
+		menuCard.Visible = true
+		menuScale.Scale = 0.86
+		TweenService:Create(backdrop, TweenInfo.new(0.22), { BackgroundTransparency = 0.45 }):Play()
+		TweenService:Create(menuScale, TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		TweenService:Create(gearBtn, TI, { Rotation = 90, BackgroundColor3 = ACC_D }):Play()
+		TweenService:Create(gearStroke, TI, { Color = ACC, Transparency = 0.2 }):Play()
+	else
+		TweenService:Create(backdrop, TweenInfo.new(0.18), { BackgroundTransparency = 1 }):Play()
+		local tw = TweenService:Create(menuScale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.86 })
+		tw:Play()
+		tw.Completed:Once(function()
+			if not S.settingsOpen then
+				menuCard.Visible = false
+				backdrop.Visible = false
+			end
+		end)
+		TweenService:Create(gearBtn, TI, { Rotation = 0, BackgroundColor3 = DARK }):Play()
+		TweenService:Create(gearStroke, TI, { Color = WHITE, Transparency = 0.65 }):Play()
+	end
+end
+
+gearBtn.Activated:Connect(function() toggleSettings() end)
+closeBtn.Activated:Connect(function() toggleSettings(false) end)
+backdrop.Activated:Connect(function() toggleSettings(false) end)
+
+-- ============================================================ РАСКЛАДКА КНОПОК
+local UI = { R = 62, home = V2(120, 300), origin = V2(0, 0), input = nil }
+local function setStickVisual(rel, nx, ny, active)
+	stickBase.Position = UDim2.fromOffset(rel.X, rel.Y)
+	thumb.Position = UDim2.fromScale(0.5 + 0.45 * nx, 0.5 + 0.45 * ny)
+	TweenService:Create(stickBase, TI, { BackgroundTransparency = active and 0.38 or 0.55 }):Play()
+	stickStroke.Transparency = active and 0.45 or 0.72
+	thumbStroke.Transparency = active and 0.2 or 0.5
+end
+
+local function layout()
+	local vs = root.AbsoluteSize
+	local u = clamp(vs.Y / 390, 0.7, 1.5)
+	UI.R = 62 * u
+	UI.home = V2(34 * u + UI.R + 14 * u, vs.Y - 34 * u - UI.R)
+	stickBase.Size = UDim2.fromOffset(UI.R * 2, UI.R * 2)
+	if not UI.input then setStickVisual(UI.home, 0, 0, false) end
+	local function place(b, d, x, y)
+		b.frame.Size = UDim2.fromOffset(d * u, d * u)
+		b.frame.Position = UDim2.fromOffset(vs.X - x * u, vs.Y - y * u)
+	end
+	place(btn.jump,     88, 68,  80)
+	place(btn.crouch,   60, 164, 54)
+	place(btn.sprint,   60, 58,  184)
+	place(btn.dash,     54, 148, 142)
+	place(btn.zoom,     48, 138, 214)
+	place(btn.freelook, 48, 216, 120)
+	place(btn.light,    44, 52,  256)
+	place(btn.interact, 52, 224, 200)
+end
+root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+layout()
+
+local function syncToggles()
+	btn.crouch.active   = S.crouch or S.slideT > 0
+	btn.sprint.active   = S.sprint
+	btn.zoom.active     = S.zoom
+	btn.light.active    = S.flashlight
+	btn.freelook.active = S.freeLook
+	btn.dash.cooldown   = (S.t - S.dashCD) < CFG.DASH_COOLDOWN or S.exhausted
+	paint(btn.crouch); paint(btn.sprint); paint(btn.zoom); paint(btn.light); paint(btn.dash); paint(btn.freelook)
+end
+
+-- ============================================================ ФОНАРИК
+local lightPart, spotLight
+local function ensureFlashlight()
+	if lightPart and lightPart.Parent then return end
+	lightPart = mk("Part", {
+		Name = "EpicFP_Flashlight", Size = V3(0.1, 0.1, 0.1), Transparency = 1,
+		Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false,
+	}, Cam)
+	spotLight = mk("SpotLight", {
+		Face = Enum.NormalId.Front, Color = Color3.fromRGB(255, 246, 228),
+		Brightness = 2.6, Range = CFG.FLASHLIGHT_RANGE, Angle = CFG.FLASHLIGHT_ANGLE,
+		Shadows = true, Enabled = S.flashlight,
+	}, lightPart)
+end
+
+-- ============================================================ ВЗАИМОДЕЙСТВИЕ (ProximityPrompt E)
+local activePrompt = nil
+ProximityService.PromptShown:Connect(function(prompt) activePrompt = prompt end)
+ProximityService.PromptHidden:Connect(function(prompt) if activePrompt == prompt then activePrompt = nil end end)
+
+local function findNearestPrompt()
+	if activePrompt and activePrompt.Parent and activePrompt.Enabled then return activePrompt end
+	if not C.root then return nil end
+	local best, bestD = nil, 14
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d.Enabled and d.Parent and d.Parent:IsA("BasePart") then
+			local dist = (d.Parent.Position - C.root.Position).Magnitude
+			if dist <= d.MaxActivationDistance and dist < bestD then
+				best, bestD = d, dist
+			end
+		end
+	end
+	return best
+end
+
+triggerInteract = function(down)
+	local p = findNearestPrompt()
+	btn.interact.active = down and p ~= nil
+	paint(btn.interact)
+	if not p then return end
+	if down then p:InputHoldBegin() else p:InputHoldEnd() end
+end
+
+-- ============================================================ ВВОД
+local touches = {}
+local function p2(input) return V2(input.Position.X, input.Position.Y) end
+
+local function stickUpdate(p)
+	local rel = p - root.AbsolutePosition
+	local v = rel - UI.origin
+	local m = v.Magnitude
+	if m > UI.R then
+		UI.origin = UI.origin + v.Unit * (m - UI.R) * 0.85
+		v = rel - UI.origin
+		m = v.Magnitude
+	end
+	local n = m > 0 and v / UI.R or V2(0, 0)
+	if n.Magnitude > 1 then n = n.Unit end
+	local mag = n.Magnitude
+	local dz = 0.12
+	local out = V2(0, 0)
+	if mag > dz then out = n.Unit * (((mag - dz) / (1 - dz)) ^ 1.25) end
+	S.stickX, S.stickY = out.X, -out.Y
+	setStickVisual(UI.origin, n.X, n.Y, true)
+end
+
+local function stickStart(input, p)
+	local vs, R = root.AbsoluteSize, UI.R
+	local rel = p - root.AbsolutePosition
+	UI.origin = V2(clamp(rel.X, R + 12, math.max(R + 12, vs.X * 0.5 - R)), clamp(rel.Y, R + 12, vs.Y - R - 12))
+	UI.input = input
+	touches[input] = { kind = "stick" }
+	stickUpdate(p)
+end
+
+local function stickEnd()
+	UI.input = nil
+	S.stickX, S.stickY = 0, 0
+	setStickVisual(UI.home, 0, 0, false)
+end
+
+local function hitButton(p)
+	for _, b in pairs(btn) do
+		local c = b.frame.AbsolutePosition + b.frame.AbsoluteSize / 2
+		if (p - c).Magnitude <= b.frame.AbsoluteSize.X * 0.6 then return b end
+	end
+end
+
+local function checkMiniGameTap()
+	if not S.mgActive then return false end
+	local hit = S.mgCursor >= S.mgZoneStart and S.mgCursor <= (S.mgZoneStart + S.mgZoneWidth)
+	S.mgActive = false
+	mgFrame.Visible = false
+	if hit then
+		-- Успешный подъём на уступ!
+		local fwd = -S.ledgeNormal
+		local landPos = S.ledgePos + fwd * 1.4 + V3(0, C.r15 and (C.hipBase + 1.05) or 3.05, 0)
+		S.ledgeHang = false
+		S.vaultStart = C.root.Position
+		S.vaultEnd = landPos
+		S.vaultKind = "mantle"
+		S.vaultDur = 0.36
+		S.vaultT = S.vaultDur
+		S.stamina = math.max(0, S.stamina - 8)
+		playSFX(SFX_ID.CLOTH, 0.55, 1.05, C.root)
+		S.sh.parkour.pos:push(V3(0, -1.8, 0.9))
+		S.sh.parkour.rot:push(V3(-1.2, 0, 0))
+	else
+		-- Сорвался!
+		S.ledgeHang = false
+		S.ledgeCD = S.t
+		playSFX(SFX_ID.WHOOSH, 0.5, 0.85, C.root)
+		S.sh.hit.pos:push(V3(0, 1.4, 0))
+		S.sh.hit.rot:push(V3(1.5, 0, (rand() - 0.5) * 1.2))
+	end
+	return true
+end
+
+UIS.InputBegan:Connect(function(input, gp)
+	local ut = input.UserInputType
+	if ut == Enum.UserInputType.Touch then
+		if S.settingsOpen then return end
+		if S.mgActive then checkMiniGameTap(); return end
+		if gp or not touchLayer.Visible then return end
+		local p = p2(input)
+		local b = hitButton(p)
+		if b then
+			touches[input] = { kind = "btn", b = b }
+			b.pressed = true
+			paint(b)
+			if b == btn.jump then S.jumpHeld = true; doJump()
+			elseif b == btn.crouch then setCrouch(not (S.crouch or S.slideT > 0))
+			elseif b == btn.sprint then setSprint(not S.sprint)
+			elseif b == btn.dash then doDash()
+			elseif b == btn.zoom then setZoom(not S.zoom)
+			elseif b == btn.light then setFlashlight(not S.flashlight)
+			elseif b == btn.freelook then S.freeLook = not S.freeLook; syncToggles()
+			elseif b == btn.interact then triggerInteract(true)
+			end
+			return
+		end
+		local vs, rel = root.AbsoluteSize, p - root.AbsolutePosition
+		if rel.X < vs.X * 0.48 and rel.Y > vs.Y * 0.2 and not UI.input then
+			stickStart(input, p)
+		else
+			touches[input] = { kind = "look", last = p }
+		end
+	elseif ut == Enum.UserInputType.Keyboard and not gp then
+		local k = input.KeyCode
+		if k == Enum.KeyCode.M or k == Enum.KeyCode.Tab then toggleSettings(); return end
+		if S.settingsOpen then return end
+		if k == Enum.KeyCode.Space then
+			if checkMiniGameTap() then return end
+			S.jumpHeld = true; doJump()
+		elseif k == Enum.KeyCode.C or k == Enum.KeyCode.LeftControl then setCrouch(not (S.crouch or S.slideT > 0))
+		elseif k == Enum.KeyCode.LeftShift then setSprint(true)
+		elseif k == Enum.KeyCode.Q then doDash()
+		elseif k == Enum.KeyCode.Z then setZoom(not S.zoom)
+		elseif k == Enum.KeyCode.F then setFlashlight(not S.flashlight)
+		elseif k == Enum.KeyCode.LeftAlt then S.freeLook = true; syncToggles()
+		elseif k == Enum.KeyCode.V then S.mouseUnlocked = not S.mouseUnlocked end
+	elseif ut == Enum.UserInputType.MouseButton2 and not gp and not S.settingsOpen then
+		setZoom(true)
+	elseif ut == Enum.UserInputType.MouseButton1 and not gp and S.mgActive then
+		checkMiniGameTap()
+	end
+end)
+
+UIS.InputChanged:Connect(function(input)
+	local ut = input.UserInputType
+	if activeSlider and (ut == Enum.UserInputType.MouseMovement or ut == Enum.UserInputType.Touch) then
+		local rel = (input.Position.X - activeSlider.rail.AbsolutePosition.X) / math.max(activeSlider.rail.AbsoluteSize.X, 1)
+		activeSlider.set(rel)
+		return
+	end
+	if S.settingsOpen then return end
+	if ut == Enum.UserInputType.Touch then
+		local tr = touches[input]
+		if not tr then return end
+		local p = p2(input)
+		if tr.kind == "stick" then
+			stickUpdate(p)
+		elseif tr.kind == "look" then
+			local d = p - tr.last
+			tr.last = p
+			S.lookDX, S.lookDY = S.lookDX + d.X, S.lookDY + d.Y
+		end
+	elseif ut == Enum.UserInputType.MouseMovement and UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then
+		S.lookDX, S.lookDY = S.lookDX + input.Delta.X * 0.55, S.lookDY + input.Delta.Y * 0.55
+	end
+end)
+
+UIS.InputEnded:Connect(function(input)
+	local ut = input.UserInputType
+	if activeSlider and (ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch) then
+		TweenService:Create(activeSlider.kScale, TI, { Scale = 1 }):Play()
+		activeSlider = nil
+	end
+	if ut == Enum.UserInputType.Touch then
+		local tr = touches[input]
+		if not tr then return end
+		touches[input] = nil
+		if tr.kind == "stick" then stickEnd()
+		elseif tr.kind == "btn" then
+			tr.b.pressed = false
+			paint(tr.b)
+			if tr.b == btn.jump then S.jumpHeld = false
+			elseif tr.b == btn.interact then triggerInteract(false) end
+		end
+	elseif ut == Enum.UserInputType.Keyboard then
+		local k = input.KeyCode
+		if k == Enum.KeyCode.Space then S.jumpHeld = false
+		elseif k == Enum.KeyCode.LeftShift then setSprint(false)
+		elseif k == Enum.KeyCode.LeftAlt then S.freeLook = false; syncToggles() end
+	elseif ut == Enum.UserInputType.MouseButton2 then
+		setZoom(false)
+	end
+end)
+
+-- ============================================================ СОБЫТИЯ И ПАРКУР
+local function makeRayParams()
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	local ex = { C.char }
+	if lightPart then ex[#ex + 1] = lightPart end
+	rp.FilterDescendantsInstances = ex
+	rp.RespectCanCollide = true
+	return rp
+end
+
+local function canStand()
+	if not (C.root and C.char) then return true end
+	local rp = makeRayParams()
+	local o = C.root.Position + V3(0, C.baseEye * 0.4, 0)
+	return Workspace:Raycast(o, V3(0, C.baseEye * 0.6 + 1.4, 0), rp) == nil
+end
+
+local function getMoveDirWorld()
+	local kx, ky = 0, 0
+	if not UIS:GetFocusedTextBox() then
+		kx = (UIS:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+		ky = (UIS:IsKeyDown(Enum.KeyCode.W) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+	end
+	local sx, sy = clamp(S.stickX + kx, -1, 1), clamp(S.stickY + ky, -1, 1)
+	local refYaw = S.freeLook and S.bodyYaw or S.yaw
+	local fwd   = V3(-sin(refYaw), 0, -cos(refYaw))
+	local right = V3(cos(refYaw), 0, -sin(refYaw))
+	local v = right * sx + fwd * sy
+	if v.Magnitude > 0.1 then return v.Unit, sx, sy end
+	return fwd, sx, sy
+end
+
+local function startLedgeMiniGame()
+	S.mgActive = true
+	S.mgCursor = 0.05
+	S.mgDir = 1
+	local stamK = clamp(S.stamina / CFG.STAMINA_MAX, 0.25, 1)
+	S.mgZoneWidth = lerp(0.18, 0.34, stamK)
+	S.mgZoneStart = clamp(0.5 - S.mgZoneWidth * 0.5 + (rand() - 0.5) * 0.24, 0.15, 0.85 - S.mgZoneWidth)
+	S.mgSpeed = lerp(2.1, 1.45, stamK)
+	mgZone.Position = UDim2.fromScale(S.mgZoneStart, 0.5)
+	mgZone.Size = UDim2.fromScale(S.mgZoneWidth, 0.68)
+	mgFrame.Visible = true
+end
+
+local function tryVault()
+	if not (C.ready and C.root and C.hum) or S.dead or S.locked then return false end
+	if S.vaultT > 0 or S.rollT > 0 or S.ledgeHang then return false end
+	local rp = makeRayParams()
+	local fwd = V3(-sin(S.yaw), 0, -cos(S.yaw))
+	local rootPos = C.root.Position
+	local feetY = rootPos.Y - (C.r15 and (C.hipBase + 1.0) or 3.0)
+
+	local hitLow = Workspace:Raycast(rootPos + V3(0, -0.4, 0), fwd * 3.1, rp)
+		or Workspace:Raycast(rootPos + V3(0, 1.0, 0), fwd * 3.1, rp)
+	if not hitLow or abs(hitLow.Normal.Y) > 0.45 then return false end
+
+	local clearHigh = Workspace:Raycast(rootPos + V3(0, 3.6, 0), fwd * 3.0, rp)
+	if clearHigh then return false end
+
+	local probeStart = V3(hitLow.Position.X, rootPos.Y + 4.2, hitLow.Position.Z) + fwd * 1.15
+	local downHit = Workspace:Raycast(probeStart, V3(0, -6.5, 0), rp)
+	if not downHit or downHit.Normal.Y < 0.65 then return false end
+
+	local height = downHit.Position.Y - feetY
+	if height < CFG.VAULT_MIN_H or height > CFG.VAULT_MAX_H then return false end
+
+	local landPos = downHit.Position + V3(0, C.r15 and (C.hipBase + 1.05) or 3.05, 0) + fwd * 0.65
+	if Workspace:Raycast(landPos, V3(0, 2.2, 0), rp) then return false end
+
+	S.slideT, S.wallSide, S.wallT, S.crouch = 0, 0, 0, false
+	S.vaultStart = rootPos
+	S.vaultEnd = landPos
+	S.vaultKind = height > 3.1 and "mantle" or "vault"
+	S.vaultDur = S.vaultKind == "mantle" and 0.36 or 0.28
+	S.vaultT = S.vaultDur
+
+	playSFX(SFX_ID.CLOTH, 0.45, 1.05, C.root)
+	S.sh.parkour.pos:push(V3(0, -1.6, 0.8))
+	S.sh.parkour.rot:push(V3(-1.1, 0, (rand() - 0.5) * 0.9))
+	S.fovKick = S.fovKick + 4
+	syncToggles()
+	return true
+end
+
+setCrouch = function(on)
+	if S.dead or S.vaultT > 0 then return end
+	if S.ledgeHang and on then
+		S.ledgeHang = false
+		S.mgActive = false
+		mgFrame.Visible = false
+		S.ledgeCD = S.t
+		return
+	end
+	if on and S.slideT <= 0 and S.airW < 0.25 and (S.sprint or S.spd > (C.ws and C.ws.base * 1.12 or 18)) and (S.t - S.slideCD) >= CFG.SLIDE_COOLDOWN then
+		local dir = getMoveDirWorld()
+		S.slideDir = dir
+		S.slideT = CFG.SLIDE_TIME
+		S.slideCD = S.t
+		S.crouch = true
+		S.sprint = false
+		S.stamina = math.max(0, S.stamina - 7)
+		S.staminaRegenCD = 0.6
+		playSFX(SFX_ID.SLIDE, 0.48, 0.95 + rand() * 0.1, C.root)
+		S.sh.parkour.pos:push(V3(0, -2.8, 1.4))
+		S.sh.parkour.rot:push(V3(0.45, 0, -0.95))
+		S.fovKick = S.fovKick + 7
+		syncToggles()
+		return
+	end
+	if not on and S.slideT > 0 then
+		if not canStand() then return end
+		S.slideT = 0; S.crouch = false; syncToggles(); return
+	end
+	if on == S.crouch then return end
+	if not on and not canStand() then
+		S.sh.hit.pos:push(V3(0, 0.6, 0)); S.sh.hit.rot:push(V3(0.9, 0, (rand() - 0.5) * 0.8))
+		return
+	end
+	S.crouch = on
+	if on then S.sprint = false end
+	local s = S.sh.crouch
+	if on then
+		s.pos:push(V3(0, -2.4, 0)); s.rot:push(V3(-0.35, 0, (rand() - 0.5) * 0.4))
+	else
+		s.pos:push(V3(0, 1.8, 0.4)); s.rot:push(V3(0.30, 0, (rand() - 0.5) * 0.3))
+	end
+	syncToggles()
+end
+
+setSprint = function(on)
+	if on and S.exhausted then return end
+	if on and S.crouch then
+		setCrouch(false)
+		if S.crouch then return end
+	end
+	S.sprint = on
+	S.sprintIdle = 0
+	syncToggles()
+end
+
+setZoom = function(on)
+	if S.dead then return end
+	S.zoom = on
+	syncToggles()
+end
+
+setFlashlight = function(on)
+	S.flashlight = on
+	ensureFlashlight()
+	if spotLight then spotLight.Enabled = on end
+	playSFX(SFX_ID.FLASHLIGHT, 0.5, on and 1.05 or 0.92)
+	S.sh.tool.rot:push(V3(on and -0.45 or 0.35, 0, 0))
+	syncToggles()
+end
+
+doDash = function()
+	if not (C.ready and C.root) or S.dead or S.locked or S.vaultT > 0 or S.ledgeHang then return end
+	if S.exhausted or (S.t - S.dashCD) < CFG.DASH_COOLDOWN then return end
+	if S.airW > 0.3 and S.airDashUsed then return end
+
+	local dir, sx = getMoveDirWorld()
+	S.dashDir = dir
+	S.dashT = CFG.DASH_TIME
+	S.dashCD = S.t
+	S.stamina = math.max(0, S.stamina - 15)
+	S.staminaRegenCD = 0.7
+	if S.airW > 0.3 then S.airDashUsed = true end
+	if S.slideT > 0 then S.slideT = 0 end
+	if S.crouch and canStand() then S.crouch = false end
+
+	playSFX(SFX_ID.DASH, 0.55, 0.96 + rand() * 0.1, C.root)
+	S.sh.parkour.pos:push(V3(-sx * 1.4, 0.4, 2.4))
+	S.sh.parkour.rot:push(V3(-0.6, 0, -sx * 1.4))
+	S.fovKick = S.fovKick + 8.5
+	syncToggles()
+end
+
+doJump = function()
+	if not C.hum or S.dead then return end
+	if S.ledgeHang then
+		if not S.mgActive then startLedgeMiniGame() end
+		return
+	end
+	if S.wallSide ~= 0 and C.root then
+		local fwd = V3(-sin(S.yaw), 0, -cos(S.yaw))
+		local jumpVel = S.wallNormal * CFG.WALLJUMP_OUT + fwd * 22 + V3(0, CFG.WALLJUMP_UP, 0)
+		C.root.AssemblyLinearVelocity = jumpVel
+		S.airMomentum = V3(jumpVel.X, 0, jumpVel.Z)
+		S.wallCD = S.t
+		S.wallSide, S.wallT = 0, 0
+		playSFX(SFX_ID.JUMP, 0.45, 1.05, C.root)
+		S.jumpS:push(V3(12, 0, 0))
+		S.sh.parkour.pos:push(V3(-S.wallNormal.X * 1.5, -2.0, 0))
+		S.sh.parkour.rot:push(V3(0.7, 0, -S.wallSide * 1.2))
+		S.fovKick = S.fovKick + 5
+		return
+	end
+	if tryVault() then return end
+
+	if S.slideT > 0 and C.root then
+		S.slideT = 0
+		if canStand() then S.crouch = false end
+		local v = C.root.AssemblyLinearVelocity
+		local boost = V3(v.X * 1.12, math.max(v.Y, C.hum.JumpPower > 0 and C.hum.JumpPower or 50), v.Z * 1.12)
+		C.root.AssemblyLinearVelocity = boost
+		S.airMomentum = V3(boost.X, 0, boost.Z)
+		playSFX(SFX_ID.JUMP, 0.45, 1.05, C.root)
+		S.fovKick = S.fovKick + 4
+		syncToggles()
+		return
+	end
+
+	if S.crouch then setCrouch(false) end
+	S.stamina = math.max(0, S.stamina - 5)
+	S.staminaRegenCD = 0.5
+	C.hum.Jump = true
+end
+
+local function onJump()
+	playSFX(SFX_ID.JUMP, 0.35, 0.95 + rand() * 0.1, C.root)
+	S.jumpS:push(V3(11, 0, 0))
+	S.jumpLeg = -S.jumpLeg
+	S.sh.jump.pos:push(V3(0, -1.7, 0))
+	S.sh.jump.rot:push(V3(0.5, (rand() - 0.5) * 0.3, (rand() - 0.5) * 0.6))
+end
+
+local function playMaterialStep(volMult, pitchMult)
+	if not (C.hum and C.root) then return end
+	local pool = MAT_SOUNDS[C.hum.FloorMaterial] or DEFAULT_STEP
+	local id = pool[rand(1, #pool)]
+	local pitch = (0.92 + rand() * 0.16) * (pitchMult or 1)
+	playSFX(id, (0.28 + 0.16 * S.sprintK) * (volMult or 1), pitch, C.root)
+end
+
+local function onLand(impact)
+	if S.t - S.lastLand < 0.15 then return end
+	S.lastLand = S.t
+	S.airDashUsed = false
+	S.wallSide, S.wallT, S.lastWallInst = 0, 0, nil
+	S.airMomentum = V3(0, 0, 0)
+
+	local _, _, sy = getMoveDirWorld()
+	if impact > CFG.ROLL_FALL_SPEED and (S.crouch or S.sprint or sy > 0.25) and not S.dead then
+		S.rollT = S.rollDur
+		playSFX(SFX_ID.CLOTH, 0.6, 0.95, C.root)
+		playMaterialStep(1.3, 0.85)
+		S.sh.parkour.pos:push(V3(0, -3.5, 1.5))
+		S.sh.parkour.rot:push(V3(-1.4, 0, (rand() - 0.5) * 1.0))
+		S.fovKick = S.fovKick + 7
+		return
+	end
+
+	local i = math.max(clamp((impact - 18) / 70, 0, 1.3), 0.12)
+	playMaterialStep(0.9 + 0.9 * i, 0.82)
+	S.landS:push(V3(15 * i, 0, 0))
+	S.sh.land.pos:push(V3((rand() - 0.5) * 1.2 * i, -(1.8 + 9 * i), 0))
+	S.sh.land.rot:push(V3(-(0.3 + 1.6 * i), (rand() - 0.5) * 0.8 * i, (rand() - 0.5) * 2.8 * i))
+	if i > 0.7 then S.rumble = math.max(S.rumble, 0.35 + (i - 0.7)) end
+end
+
+local function onHurt(delta)
+	local maxH = C.hum and math.max(C.hum.MaxHealth, 1) or 100
+	local i = clamp(delta / maxH * 3, 0.15, 1.5)
+	local h = S.sh.hit
+	h.pos:push(V3((rand() - 0.5) * 5 * i, (rand() - 0.5) * 3 * i, 1.2 * i))
+	h.rot:push(V3(-(1.5 + rand() * 3) * i, (rand() - 0.5) * 5 * i, (rand() - 0.5) * 9 * i))
+	S.fovKick = S.fovKick + 6 * i
+	S.rumble = math.max(S.rumble, 0.5 * i)
+end
+
+local function onToolUse()
+	local s = S.sh.tool
+	s.pos:push(V3((rand() - 0.5) * 0.6, 0.35, 1.4))
+	s.rot:push(V3(1.1 + rand() * 0.6, (rand() - 0.5) * 0.7, (rand() - 0.5) * 1.2))
+	S.recoil:push(V3(7, 0, 0))
+end
+
+local function onEquip()
+	local s = S.sh.tool
+	s.rot:push(V3(-0.8, 0, (rand() - 0.5) * 0.5))
+	S.recoil:push(V3(-5, 0, 0))
+end
+
+local function footstep(side)
+	local s = clamp(S.spd / math.max(C.ws.base, 4), 0, 1.5) * (1 - 0.5 * S.crouchW)
+	local st = S.sh.step
+	st.pos:push(V3(side * 0.12 * s, -(0.35 + 1.7 * s), S.sprintK > 0.5 and 0.5 * s or 0))
+	st.rot:push(V3(-(0.10 + 0.6 * s), side * 0.05 * s, -side * (0.10 + 0.55 * s)))
+	playMaterialStep(0.75 + 0.45 * s, 1.0)
+end
+
+-- ============================================================ ПОЗЫ (R15 & R6)
+local FIELDS = {
+	"hipR", "hipL", "hipRz", "hipLz", "knR", "knL", "anR", "anL",
+	"shR", "shL", "shRa", "shLa", "shRt", "shLt", "elR", "elL", "wrR", "wrL",
+	"wX", "wY", "wZ", "rY", "rZ", "rYaw", "rRoll", "rPitch",
+}
+local function newPose()
+	local p = {}
+	for _, f in ipairs(FIELDS) do p[f] = 0 end
+	return p
+end
+local function blend(a, b, w)
+	if w <= 0.001 then return a end
+	for _, f in ipairs(FIELDS) do a[f] = a[f] + (b[f] - a[f]) * w end
+	return a
+end
+
+local function groundPose(t)
+	local p = newPose()
+	local mw, rk, sk, cw = S.moveW, S.runK, S.sprintK, S.crouchW
+	local ph, fa, lat = S.phase, S.fa, S.dirS
+	local stamFatigue = clamp((50 - S.stamina) / 50, 0, 1)
+	local br = sin(t * (1.45 + (1 - S.hp) * 1.1 + stamFatigue * 2.2))
+
+	local rSh, rEl = 0.92 + (0.03 + 0.04 * stamFatigue) * br, 1.08 + 0.04 * br
+	local rest = { shR = rSh, shL = rSh, elR = rEl, elL = rEl, wr = -0.10 }
+
+	-- Адаптация к склону (в гору колени выше)
+	local upK = S.slopeUp
+	local hipA = lerp(lerp(0.42, 0.68, rk), 0.85, sk) * (1 - 0.35 * cw) + 0.22 * upK
+	local knS  = lerp(lerp(0.95, 1.35, rk), 1.55, sk) * (1 - 0.30 * cw) + 0.55 * upK
+	local knL  = lerp(0.16, 0.34, rk)
+	local armB = lerp(lerp(0.85, 0.95, rk), 0.92, sk)
+	local armA = lerp(lerp(0.34, 0.58, rk), 0.84, sk) * (1 - 0.30 * cw)
+	local elB  = lerp(lerp(1.05, 1.35, rk), 1.75, sk)
+	local elA  = lerp(0.12, 0.40, rk)
+
+	for side = 1, 2 do
+		local phi = ph + (side == 2 and PI or 0)
+		local s1 = sin(phi)
+		local hip = hipA * s1 * fa + 0.06 + 0.08 * rk + 0.28 * upK
+		local kn = knS * (math.max(0, cos(phi + 0.5)) ^ 1.2) + knL * math.max(0, sin(2 * (phi - PI / 2 - 0.1)))
+		local toe = math.max(0, -sin(phi + 0.25))
+		local an = (kn - hip) * 0.6 - 0.30 * toe * (0.4 + rk * 0.6)
+		local abd = 0.05 + lat * (side == 1 and 1 or -1) * 0.36 * (0.5 + 0.5 * s1)
+		if side == 1 then
+			p.hipR, p.knR, p.anR, p.hipRz = lerp(0, hip, mw), lerp(0.04, kn, mw), lerp(0, an, mw), lerp(0.05, abd, mw)
+		else
+			p.hipL, p.knL, p.anL, p.hipLz = lerp(0, hip, mw), lerp(0.04, kn, mw), lerp(0, an, mw), lerp(0.05, abd, mw)
+		end
+	end
+
+	-- Turn-in-Place (переступание на месте)
+	if S.turnShuffleT > 0 then
+		local k = sin((S.turnShuffleT / 0.24) * PI) * (1 - mw)
+		p.hipR = p.hipR + 0.28 * k * S.turnDir
+		p.hipL = p.hipL - 0.22 * k * S.turnDir
+		p.knR  = p.knR + 0.45 * k
+		p.knL  = p.knL + 0.35 * k
+	end
+
+	local swing = sin(ph) * fa
+	p.shR = lerp(rest.shR, armB - armA * swing, mw)
+	p.shL = lerp(rest.shL, armB + armA * swing, mw)
+	p.elR = lerp(rest.elR, elB + elA * (0.5 - 0.5 * swing), mw)
+	p.elL = lerp(rest.elL, elB + elA * (0.5 + 0.5 * swing), mw)
+	p.shRa, p.shLa = lerp(0.10, 0.12, mw), lerp(0.10, 0.12, mw)
+	p.wrR, p.wrL = rest.wr, rest.wr
+
+	local tw = sin(ph) * mw
+	p.rYaw   = 0.10 * tw * (0.7 + 0.5 * rk) * fa
+	p.wY     = -1.3 * p.rYaw
+	p.rRoll  = 0.03 * tw
+	p.wZ     = -0.03 * tw
+	p.wX     = -(0.06 + 0.10 * rk + 0.14 * sk + 0.22 * upK) * mw + 0.14 * S.slopeDown * mw - 0.16 * cw
+	p.rY     = 0.05 * cos(2 * ph) * mw * (1 + 0.8 * rk + 0.8 * sk)
+	return p
+end
+
+local function airPose(t)
+	local p = newPose()
+	local up, lg = S.riseK, S.jumpLeg
+	local fall = clamp(-S.vy / 80, 0, 1)
+	local flut = sin(t * 14) * 0.06 * fall
+	local leadHip, leadKn = lerp(0.35, 0.90, up), lerp(0.45, 1.25, up)
+	local trailHip, trailKn = lerp(0.10, -0.14, up), lerp(0.35, 1.15, up)
+	local an = lerp(-0.45, -0.15, up)
+	local function leg(isLead) return isLead and leadHip or trailHip, isLead and leadKn or trailKn end
+	p.hipR, p.knR = leg(lg == 1)
+	p.hipL, p.knL = leg(lg == -1)
+	p.anR, p.anL = an + flut, an - flut
+	p.hipRz, p.hipLz = 0.08 + 0.10 * (1 - up), 0.08 + 0.10 * (1 - up)
+	local jx = S.jumpS.x.X
+	local flail = sin(t * 9) * 0.25 * fall
+	p.shR = lerp(0.85, 1.55, up) + jx * 0.55
+	p.shL = p.shR
+	p.shRa = lerp(0.85, 0.30, up) + flail
+	p.shLa = lerp(0.85, 0.30, up) - flail
+	p.elR, p.elL = lerp(0.5, 0.9, up), lerp(0.5, 0.9, up)
+	p.wX = lerp(0.05, -0.10, up)
+	return p
+end
+
+local function ledgePose(t)
+	local p = newPose()
+	local s = sin(S.shimmyPh)
+	p.shR, p.shL = 2.75 + 0.22 * s, 2.75 - 0.22 * s
+	p.elR, p.elL = 0.35 + 0.25 * math.max(0, -s), 0.35 + 0.25 * math.max(0, s)
+	p.shRa, p.shLa = 0.12, 0.12
+	p.hipR, p.hipL = 0.25 + 0.15 * s, 0.25 - 0.15 * s
+	p.knR, p.knL = 0.45, 0.45
+	p.wX = 0.06 + sin(t * 2.2) * 0.03
+	return p
+end
+
+local function slidePose()
+	local p = newPose()
+	p.rY = -1.35; p.rPitch = 0.52; p.wX = 0.22; p.rRoll = -0.14
+	p.hipR, p.knR, p.anR = 1.48, 0.18, -0.35
+	p.hipL, p.knL, p.anL = 0.55, 1.75, 0.35
+	p.hipRz, p.hipLz = 0.14, 0.28
+	p.shR, p.elR, p.shRa = -0.45, 0.6, 0.45
+	p.shL, p.elL, p.shLa = 1.15, 0.8, 0.25
+	return p
+end
+
+local function wallRunPose(t)
+	local p = newPose()
+	local side = S.wallSide ~= 0 and S.wallSide or 1
+	local s = sin(t * 14)
+	p.rRoll = -side * 0.28; p.wZ = -side * 0.14; p.wX = -0.22
+	p.hipR, p.knR = 0.35 + 0.65 * s, 0.8 + 0.5 * math.max(0, -s)
+	p.hipL, p.knL = 0.35 - 0.65 * s, 0.8 + 0.5 * math.max(0, s)
+	if side == 1 then
+		p.shR, p.elR, p.shRa = 1.6, 0.6, 0.55
+		p.shL, p.elL, p.shLa = 0.8 - 0.5 * s, 1.3, 0.15
+	else
+		p.shL, p.elL, p.shLa = 1.6, 0.6, 0.55
+		p.shR, p.elR, p.shRa = 0.8 + 0.5 * s, 1.3, 0.15
+	end
+	return p
+end
+
+local function vaultPose()
+	local p = newPose()
+	local k = 1 - clamp(S.vaultT / math.max(S.vaultDur, 0.01), 0, 1)
+	local push = sin(k * PI)
+	p.wX = -0.35 * push
+	p.shR, p.shL = lerp(1.9, 0.6, k), lerp(1.9, 0.6, k)
+	p.elR, p.elL = 0.4 + 0.6 * push, 0.4 + 0.6 * push
+	p.shRa, p.shLa = 0.22, 0.22
+	p.hipR, p.knR = 1.15 * push, 1.5 * push
+	p.hipL, p.knL = 0.75 * push, 1.3 * push
+	return p
+end
+
+local function dashPose()
+	local p = newPose()
+	p.wX = -0.34; p.shR, p.shL = 1.35, 1.35; p.elR, p.elL = 1.15, 1.15
+	p.shRa, p.shLa = 0.25, 0.25; p.hipR, p.hipL = 0.45, -0.35; p.knR, p.knL = 0.85, 0.35
+	return p
+end
+
+local function seatPose(t)
+	local p = newPose()
+	p.hipR, p.hipL, p.knR, p.knL = 1.5, 1.5, 1.5, 1.5
+	p.hipRz, p.hipLz = 0.06, 0.06
+	p.shR, p.shL, p.elR, p.elL = 0.7, 0.7, 1.2, 1.2
+	p.shRa, p.shLa = 0.15, 0.15
+	p.wX = 0.02 + sin(t * 1.4) * 0.01
+	return p
+end
+
+local function climbPose()
+	local p = newPose()
+	local s = sin(S.cph)
+	p.shR, p.shL = 2.5 + 0.55 * s, 2.5 - 0.55 * s
+	p.elR, p.elL = 0.5 + 0.4 * math.max(0, -s), 0.5 + 0.4 * math.max(0, s)
+	p.shRa, p.shLa = 0.15, 0.15
+	p.hipR, p.hipL = 0.55 - 0.45 * s, 0.55 + 0.45 * s
+	p.knR, p.knL = 0.9 + 0.4 * s, 0.9 - 0.4 * s
+	p.hipRz, p.hipLz = 0.10, 0.10; p.wX = -0.05
+	return p
+end
+
+local function swimPose()
+	local p = newPose()
+	local s, k = sin(S.sph), sin(S.sph * 2)
+	p.shR, p.shL = 1.4 + 1.0 * s, 1.4 - 1.0 * s
+	p.elR, p.elL = 0.7 + 0.4 * math.max(0, s), 0.7 + 0.4 * math.max(0, -s)
+	p.shRa, p.shLa = 0.30, 0.30
+	p.hipR, p.hipL = 0.18 * k, -0.18 * k
+	p.knR, p.knL = 0.30 + 0.25 * k, 0.30 - 0.25 * k
+	p.wX = -0.32
+	return p
+end
+
+local function computePose(t)
+	local p = groundPose(t)
+	blend(p, airPose(t), S.airW)
+
+	local land = clamp(S.landS.x.X, -0.25, 1.25)
+	local ag = 1 - 0.85 * S.airW
+	local b = (S.crouchW + land * (1 - 0.4 * S.crouchW)) * ag * (1 - S.slideW)
+	if C.r15 then
+		p.hipR, p.hipL = p.hipR + b, p.hipL + b
+		p.knR, p.knL = p.knR + 1.8 * b, p.knL + 1.8 * b
+		p.anR, p.anL = p.anR + 0.75 * b, p.anL + 0.75 * b
+	else
+		p.rY = p.rY - 1.05 * b
+		p.hipR = p.hipR + 1.05 * b
+		p.hipL = p.hipL + 0.75 * b
+		p.hipRz, p.hipLz = p.hipRz + 0.14 * b, p.hipLz + 0.14 * b
+	end
+	p.rY = p.rY - C.drop * land * ag
+	p.wX = p.wX - 0.22 * b
+
+	local lc = land * ag
+	p.shR, p.shL = p.shR + 0.14 * S.crouchW + 0.25 * lc, p.shL + 0.14 * S.crouchW + 0.25 * lc
+	p.shRa, p.shLa = p.shRa + 0.35 * lc, p.shLa + 0.35 * lc
+
+	if S.slideW > 0.01 then blend(p, slidePose(), S.slideW) end
+	if S.wallW  > 0.01 then blend(p, wallRunPose(t), S.wallW) end
+	if S.ledgeW > 0.01 then blend(p, ledgePose(t), S.ledgeW) end
+	if S.vaultW > 0.01 then blend(p, vaultPose(), S.vaultW) end
+	if S.dashW  > 0.01 then blend(p, dashPose(), S.dashW) end
+
+	if S.seatW  > 0.01 then blend(p, seatPose(t), S.seatW) end
+	if S.climbW > 0.01 then blend(p, climbPose(), S.climbW) end
+	if S.swimW  > 0.01 then blend(p, swimPose(), S.swimW) end
+
+	-- Поворот головы/плеч при FreeLook
+	p.wY = p.wY + clamp(S.headYaw * 0.25, -0.35, 0.35)
+
+	local tw = math.max(S.toolW, S.zoomW * 0.45)
+	if tw > 0.01 then
+		p.shR, p.elR, p.shRa = lerp(p.shR, 1.50, tw), lerp(p.elR, 0.30, tw), lerp(p.shRa, 0.04, tw)
+		p.shL, p.elL = lerp(p.shL, 1.20, tw), lerp(p.elL, 0.95, tw)
+	end
+
+	-- Мягкое отведение рук у близкой стены (естественный упор/подгиб вместо клиппинга)
+	if S.wallBraceW > 0.01 and S.ledgeW < 0.2 then
+		local wb = S.wallBraceW
+		p.shR = lerp(p.shR, 0.65, wb * 0.7)
+		p.elR = lerp(p.elR, 1.85, wb * 0.8)
+		p.shRa = lerp(p.shRa, 0.35, wb * 0.6)
+		p.shL = lerp(p.shL, 0.55, wb * 0.6)
+		p.elL = lerp(p.elL, 1.65, wb * 0.7)
+	end
+
+	local downK = sstep(clamp(-S.pitch / 1.15, 0, 1))
+	local pf = clamp(S.pitch, -0.55, 1.2) * 0.85 * (1 - 0.7 * S.seatW) * (1 - 0.9 * S.climbW) * (1 - 0.8 * S.ledgeW)
+	local rc, sw = S.recoil.x.X, S.sway.x
+	p.shR, p.shL = p.shR + pf + sw.X + rc, p.shL + pf + sw.X + rc * 0.6
+	p.shRa, p.shLa = p.shRa + sw.Y, p.shLa - sw.Y
+
+	if tw < 0.2 and S.climbW < 0.2 and S.ledgeW < 0.2 then
+		p.shR = p.shR - 0.42 * downK
+		p.shL = p.shL - 0.42 * downK
+		p.shRa = p.shRa + 0.16 * downK
+		p.shLa = p.shLa + 0.16 * downK
+	end
+
+	if S.pitch >= 0 then
+		p.wX = p.wX + S.pitch * 0.16 * (1 - S.seatW)
+	else
+		p.wX = p.wX + 0.16 * downK * (1 - S.seatW)
+		p.rZ = p.rZ + 0.22 * downK * (1 - S.seatW)
+	end
+
+	return p
+end
+
+local function setJ(key, cf)
+	local j = C.J[key]
+	if j then j.m.Transform = j.inv * cf * j.rot end
+end
+
+local function applyPose(p)
+	if C.r15 then
+		setJ("root",  CF(0, p.rY, p.rZ) * ANG(p.rPitch, p.rYaw, p.rRoll))
+		setJ("waist", ANG(p.wX, p.wY, p.wZ))
+		setJ("rSh",   ANG(p.shR, p.shRt, p.shRa))
+		setJ("lSh",   ANG(p.shL, -p.shLt, -p.shLa))
+		setJ("rEl",   ANG(p.elR, 0, 0))
+		setJ("lEl",   ANG(p.elL, 0, 0))
+		setJ("rWr",   ANG(p.wrR, 0, 0))
+		setJ("lWr",   ANG(p.wrL, 0, 0))
+		setJ("rHip",  ANG(p.hipR, 0, p.hipRz))
+		setJ("lHip",  ANG(p.hipL, 0, -p.hipLz))
+		setJ("rKn",   ANG(-p.knR, 0, 0))
+		setJ("lKn",   ANG(-p.knL, 0, 0))
+		setJ("rAnk",  ANG(p.anR, 0, 0))
+		setJ("lAnk",  ANG(p.anL, 0, 0))
+	else
+		local torsoPitch = p.rPitch + p.wX
+		local torsoYaw   = p.rYaw + p.wY
+		local torsoRoll  = p.rRoll + p.wZ
+		setJ("root", CF(0, p.rY, p.rZ) * ANG(torsoPitch, torsoYaw, torsoRoll))
+
+		local rArmPitch = p.shR + p.elR * 0.42 - torsoPitch * 0.55
+		local lArmPitch = p.shL + p.elL * 0.42 - torsoPitch * 0.55
+		setJ("rSh",  ANG(rArmPitch, p.shRt, p.shRa))
+		setJ("lSh",  ANG(lArmPitch, -p.shLt, -p.shLa))
+
+		local hipComp = -torsoPitch * 0.45 * (1 - S.airW)
+		setJ("rHip", ANG(p.hipR + hipComp, 0, p.hipRz))
+		setJ("lHip", ANG(p.hipL + hipComp, 0, -p.hipLz))
+	end
+end
+
+-- ============================================================ ГЛАВНЫЙ ЦИКЛ
+local HST = Enum.HumanoidStateType
+local AP  = Enum.AnimationPriority
+
+local function stopBaseAnimations()
+	if not C.animator and C.hum then
+		C.animator = C.hum:FindFirstChildOfClass("Animator")
+	end
+	local ext = false
+	if C.animator then
+		for _, tr in ipairs(C.animator:GetPlayingAnimationTracks()) do
+			if tr.Priority.Value < AP.Action2.Value then
+				tr:Stop(0)
+			else
+				ext = true
+			end
+		end
+	end
+	return ext
+end
+
+local function step(dt)
+	Cam = Workspace.CurrentCamera
+	if not Cam then return end
+	dt = math.min(dt, 1 / 20)
+	if Cam.CameraType ~= Enum.CameraType.Scriptable then Cam.CameraType = Enum.CameraType.Scriptable end
+	if UIS.MouseEnabled and not UIS.TouchEnabled then
+		local unlock = S.mouseUnlocked or S.settingsOpen
+		UIS.MouseBehavior = unlock and Enum.MouseBehavior.Default or Enum.MouseBehavior.LockCenter
+		UIS.MouseIconEnabled = unlock
+	end
+	if not C.ready then return end
+	local hum, root = C.hum, C.root
+	if not (hum.Parent and root.Parent) then return end
+	S.t = S.t + dt
+	local t, sh = S.t, S.sh
+
+	-- Взгляд + FreeLook + Плавность камеры
+	local sensMult = lerp(1, 0.52, S.zoomW)
+	local dyaw = -S.lookDX * CFG.SENS * sensMult
+	local dpit = -S.lookDY * CFG.SENS * sensMult * (CFG.INVERT_Y and -1 or 1)
+	S.lookDX, S.lookDY = 0, 0
+	if S.dead or S.settingsOpen then dyaw, dpit = 0, 0 end
+
+	if S.freeLook then
+		S.headYaw = clamp(S.headYaw + dyaw, -math.rad(105), math.rad(105))
+		S.yaw = S.bodyYaw + S.headYaw
+	else
+		S.headYaw = lerp(S.headYaw, 0, damp(14, dt))
+		S.yaw = S.yaw + dyaw
+	end
+	S.pitch = clamp(S.pitch + dpit, -CFG.PITCH_LIMIT, CFG.PITCH_LIMIT)
+
+	local smoothRate = lerp(60, 11, CFG.SMOOTHNESS)
+	S.camYaw   = lerp(S.camYaw, S.yaw, damp(smoothRate, dt))
+	S.camPitch = lerp(S.camPitch, S.pitch, damp(smoothRate, dt))
+
+	local a = damp(16, dt)
+	S.yawRate   = lerp(S.yawRate,   clamp(dyaw / dt, -14, 14), a)
+	S.pitchRate = lerp(S.pitchRate, clamp(dpit / dt, -10, 10), a)
+
+	-- Мини-игра подъёма с уступа
+	if S.mgActive then
+		S.mgCursor = S.mgCursor + S.mgDir * S.mgSpeed * dt
+		if S.mgCursor >= 0.96 then S.mgCursor = 0.96; S.mgDir = -1
+		elseif S.mgCursor <= 0.04 then S.mgCursor = 0.04; S.mgDir = 1 end
+		mgCursor.Position = UDim2.fromScale(S.mgCursor, 0.5)
+	end
+
+	-- Состояния гуманоида
+	local st = hum:GetState()
+	local seated   = hum.Sit or st == HST.Seated
+	local climbing = st == HST.Climbing
+	local swimming = st == HST.Swimming
+	local ragdoll  = st == HST.Physics or st == HST.PlatformStanding or st == HST.FallingDown
+		or st == HST.Ragdoll or hum.PlatformStand
+	local locked = seated or climbing or ragdoll or S.dead or S.ledgeHang
+
+	-- Поворот тела за камерой + Turn-in-Place (переступание на месте)
+	local _, ry = root.CFrame:ToEulerAnglesYXZ()
+	if S.ledgeHang then
+		local targetYaw = math.atan2(S.ledgeNormal.X, S.ledgeNormal.Z)
+		local diff = (targetYaw - S.bodyYaw + PI) % (2 * PI) - PI
+		S.bodyYaw = S.bodyYaw + diff * damp(16, dt)
+		root.CFrame = CF(S.ledgePos) * ANG(0, S.bodyYaw, 0)
+	elseif locked then
+		if (seated or climbing) and not S.locked then S.yaw = ry; S.camYaw = ry end
+		S.bodyYaw = ry
+	elseif not S.freeLook then
+		local diff = (S.yaw - S.bodyYaw + PI) % (2 * PI) - PI
+		if S.moveW < 0.08 and abs(diff) < 0.62 then
+			-- Стоим на месте, ноги остаются на земле при небольшом повороте головы
+		else
+			if S.moveW < 0.08 and abs(diff) >= 0.62 and S.turnShuffleT <= 0 then
+				S.turnShuffleT = 0.24
+				S.turnDir = diff >= 0 and 1 or -1
+				playMaterialStep(0.45, 1.08)
+			end
+			S.bodyYaw = S.bodyYaw + diff * damp(16, dt)
+		end
+		root.CFrame = CF(root.Position) * ANG(0, S.bodyYaw, 0)
+	else
+		root.CFrame = CF(root.Position) * ANG(0, S.bodyYaw, 0)
+	end
+	S.locked = locked
+	if S.turnShuffleT > 0 then S.turnShuffleT = math.max(0, S.turnShuffleT - dt) end
+
+	-- Движение
+	local moveDir, sx, sy = getMoveDirWorld()
+	local m = math.sqrt(sx * sx + sy * sy)
+	if m > 1 then m = 1 end
+
+	-- Стамина и 3 стадии усталости
+	local draining = false
+	if (S.sprint and m > 0.1 and not S.crouch and not locked) then
+		S.stamina = math.max(0, S.stamina - CFG.STAMINA_SPRINT * dt)
+		draining = true
+	elseif S.wallSide ~= 0 then
+		S.stamina = math.max(0, S.stamina - CFG.STAMINA_WALLRUN * dt)
+		draining = true
+	elseif S.ledgeHang then
+		S.stamina = math.max(0, S.stamina - CFG.STAMINA_LEDGE * dt)
+		draining = true
+	end
+	if draining then
+		S.staminaRegenCD = 0.75
+		if S.stamina <= 0.1 then
+			S.exhausted = true
+			if S.sprint then setSprint(false) end
+			if S.ledgeHang and not S.mgActive then
+				S.ledgeHang = false; S.ledgeCD = S.t
+			end
+		end
+	else
+		if S.staminaRegenCD > 0 then
+			S.staminaRegenCD = math.max(0, S.staminaRegenCD - dt)
+		else
+			local rate = S.crouch and CFG.STAMINA_CROUCH_R or CFG.STAMINA_REGEN
+			S.stamina = math.min(CFG.STAMINA_MAX, S.stamina + rate * dt)
+			if S.exhausted and S.stamina >= 20 then
+				S.exhausted = false
+				syncToggles()
+			end
+		end
+	end
+
+	-- Звук и виньетка усталости
+	local fatigue1 = clamp((50 - S.stamina) / 25, 0, 1) -- <50%
+	local fatigue2 = clamp((25 - S.stamina) / 25, 0, 1) -- <25%
+	breathSound.Volume = fatigue1 * 0.28 + fatigue2 * 0.35 + (S.exhausted and 0.25 or 0)
+	breathSound.PlaybackSpeed = 1.0 + fatigue2 * 0.22
+	heartSound.Volume = (S.exhausted or S.hp < 0.3) and (0.35 + 0.25 * fatigue2) or 0
+	vignette.BackgroundTransparency = lerp(1, S.exhausted and 0.62 or 0.80, fatigue2)
+
+	local stamShow = S.stamina < 99.5
+	stamBg.BackgroundTransparency = approach(stamBg.BackgroundTransparency, not stamShow, 8, dt)
+	stamFill.BackgroundTransparency = stamBg.BackgroundTransparency * 0.8
+	stamFill.Size = UDim2.fromScale(clamp(S.stamina / CFG.STAMINA_MAX, 0, 1), 1)
+	stamFill.BackgroundColor3 = S.exhausted and Color3.fromRGB(255, 92, 92) or (S.stamina < 30 and Color3.fromRGB(255, 196, 86) or ACC)
+
+	-- Скорость
+	local W = C.ws
+	if W.written == nil or abs(hum.WalkSpeed - W.written) > 0.05 then W.base = hum.WalkSpeed end
+	local exhMult = S.exhausted and 0.82 or 1
+	W.mult = lerp(W.mult, ((S.sprint and not S.crouch and not S.zoom) and CFG.SPRINT_MULT or 1) * exhMult, damp(6, dt))
+	if abs(W.mult - 1) < 0.002 then W.mult = 1 end
+	local tgt = W.base * W.mult
+	if abs(hum.WalkSpeed - tgt) > 0.01 then hum.WalkSpeed = tgt end
+	W.written = hum.WalkSpeed
+	local sprintAmt = clamp((W.mult - 1) / (CFG.SPRINT_MULT - 1), 0, 1)
+
+	-- Вис на уступе: перебирание (Shimmy)
+	if S.ledgeHang then
+		root.AssemblyLinearVelocity = V3(0, 0, 0)
+		if abs(sx) > 0.2 and not S.mgActive then
+			local rightWall = S.ledgeNormal:Cross(V3(0, 1, 0)).Unit
+			local rp = makeRayParams()
+			local nextPos = S.ledgePos + rightWall * (sx * 5.2 * dt)
+			if Workspace:Raycast(nextPos + V3(0, 1.5, 0), -S.ledgeNormal * 2.5, rp) then
+				S.ledgePos = nextPos
+				S.shimmyPh = S.shimmyPh + dt * 9 * abs(sx)
+			end
+		end
+	elseif S.vaultT > 0 then
+		S.vaultT = math.max(0, S.vaultT - dt)
+		local k = 1 - (S.vaultT / math.max(S.vaultDur, 0.01))
+		local e = sstep(k)
+		local arc = sin(k * PI) * (S.vaultKind == "mantle" and 0.9 or 1.35)
+		local posNow = S.vaultStart:Lerp(S.vaultEnd, e) + V3(0, arc, 0)
+		root.CFrame = CF(posNow) * ANG(0, S.bodyYaw, 0)
+		root.AssemblyLinearVelocity = V3(0, 0, 0)
+	elseif not locked then
+		local cm = 1 - (1 - CFG.CROUCH_SPEED) * S.crouchW
+		hum:Move(moveDir * (m > 0.05 and cm or 0), false)
+		if S.jumpHeld then hum.Jump = true end
+		-- Сохранение инерции в воздухе (Momentum Chaining)
+		if S.airMomentum.Magnitude > 1 and S.airW > 0.2 then
+			S.airMomentum = S.airMomentum * math.exp(-0.9 * dt)
+			local curV = root.AssemblyLinearVelocity
+			local hCur = V3(curV.X, 0, curV.Z)
+			if S.airMomentum.Magnitude > hCur.Magnitude then
+				local blended = hCur:Lerp(S.airMomentum, 0.75)
+				root.AssemblyLinearVelocity = V3(blended.X, curV.Y, blended.Z)
+			end
+		end
+	end
+
+	-- Подкат
+	if S.slideT > 0 then
+		S.slideT = S.slideT - dt
+		local rp = makeRayParams()
+		local floorHit = Workspace:Raycast(root.Position, V3(0, -6, 0), rp)
+		local slopeBoost = 0
+		if floorHit and floorHit.Normal.Y < 0.98 then
+			local downSlope = V3(floorHit.Normal.X, 0, floorHit.Normal.Z)
+			if downSlope.Magnitude > 0.01 then
+				slopeBoost = downSlope.Unit:Dot(S.slideDir) * 26 * dt
+			end
+		end
+		local k = clamp(S.slideT / CFG.SLIDE_TIME, 0, 1)
+		local curSpd = lerp(16, CFG.SLIDE_SPEED, k) + slopeBoost * 10
+		local vy = root.AssemblyLinearVelocity.Y
+		root.AssemblyLinearVelocity = V3(S.slideDir.X * curSpd, vy, S.slideDir.Z * curSpd)
+		if S.slideT <= 0 or not floorHit then
+			S.slideT = 0
+			if canStand() then S.crouch = false end
+			syncToggles()
+		end
+	end
+
+	-- Рывок
+	if S.dashT > 0 then
+		S.dashT = S.dashT - dt
+		local vy = math.max(root.AssemblyLinearVelocity.Y, 2)
+		root.AssemblyLinearVelocity = V3(S.dashDir.X * CFG.DASH_SPEED, vy, S.dashDir.Z * CFG.DASH_SPEED)
+	end
+
+	if S.sprint then
+		if m < 0.1 then
+			S.sprintIdle = S.sprintIdle + dt
+			if S.sprintIdle > 0.5 then setSprint(false) end
+		else
+			S.sprintIdle = 0
+		end
+	end
+
+	-- Присед
+	S.crouchW = lerp(S.crouchW, S.crouch and 1 or 0, damp(S.crouch and 9 or 7, dt))
+	if C.r15 then
+		if S.crouchW > 0.003 then
+			hum.HipHeight = C.hipBase * (1 - 0.42 * S.crouchW)
+			C.hhDirty = true
+		elseif C.hhDirty then
+			hum.HipHeight = C.hipBase
+			C.hhDirty = false
+		end
+	end
+
+	-- Скорости + Адаптация к склонам
+	local vel = root.AssemblyLinearVelocity
+	local hv = V3(vel.X, 0, vel.Z)
+	local bf = V3(-sin(S.bodyYaw), 0, -cos(S.bodyYaw))
+	local br = V3(cos(S.bodyYaw), 0, -sin(S.bodyYaw))
+	local vfR, vsR = hv:Dot(bf), hv:Dot(br)
+	local cmd = clamp(hum.MoveDirection.Magnitude * 5, 0, 1)
+	local a2 = damp(14, dt)
+	S.spd = lerp(S.spd, hv.Magnitude * cmd, a2)
+	S.vf, S.vs = lerp(S.vf, vfR * cmd, a2), lerp(S.vs, vsR * cmd, a2)
+	S.af = lerp(S.af, clamp((vfR - S.lastVf) / dt, -150, 150), damp(9, dt))
+	S.as = lerp(S.as, clamp((vsR - S.lastVs) / dt, -150, 150), damp(9, dt))
+	S.lastVf, S.lastVs = vfR, vsR
+	local sp = math.max(S.spd, 0.5)
+	S.dirF = lerp(S.dirF, clamp(S.vf / sp, -1, 1), damp(12, dt))
+	S.dirS = lerp(S.dirS, clamp(S.vs / sp, -1, 1), damp(12, dt))
+	local faT = S.dirF
+	if abs(faT) < 0.25 then faT = 0.25 * (faT >= 0 and 1 or -1) end
+	S.fa = lerp(S.fa, faT, damp(10, dt))
+
+	local rp = makeRayParams()
+	local floorHit = Workspace:Raycast(root.Position, V3(0, -6.5, 0), rp)
+	local upT, downT = 0, 0
+	if floorHit then
+		local dotF = floorHit.Normal:Dot(bf)
+		upT = clamp(-dotF, 0, 0.75)
+		downT = clamp(dotF, 0, 0.75)
+	end
+	S.slopeUp = lerp(S.slopeUp, upT, damp(10, dt))
+	S.slopeDown = lerp(S.slopeDown, downT, damp(10, dt))
+
+	-- Близость к стене для естественного отведения рук
+	local wallFront = Workspace:Raycast(root.Position + V3(0, C.baseEye * 0.7, 0), bf * 1.75, rp)
+	local braceT = wallFront and clamp(1 - (wallFront.Distance / 1.75), 0, 1) or 0
+	S.wallBraceW = lerp(S.wallBraceW, braceT, damp(12, dt))
+
+	local g = S.spd / math.max(W.base, 4)
+	S.moveW   = lerp(S.moveW,   sstep((S.spd - 0.6) / 2.5), damp(12, dt))
+	S.runK    = lerp(S.runK,    sstep((g - 0.42) / 0.5),    damp(8, dt))
+	S.sprintK = lerp(S.sprintK, sstep((g - 1.12) / 0.22),   damp(8, dt))
+	local cyc = S.spd / lerp(7.5, 13, clamp(g, 0, 1.4) / 1.4)
+	S.phase = S.phase + dt * 2 * PI * cyc
+
+	local idx = math.floor((S.phase - PI / 2) / PI)
+	if idx ~= S.stepIdx then
+		S.stepIdx = idx
+		if S.airW < 0.3 and S.moveW > 0.3 and S.slideT <= 0 and S.wallSide == 0 and not S.ledgeHang then
+			footstep(idx % 2 == 0 and 1 or -1)
+		end
+	end
+
+	-- Воздух + Wall Run + Зацеп за уступ (Ledge Grab)
+	local inAir = st == HST.Freefall or st == HST.Jumping
+	if inAir and S.vaultT <= 0 and not S.ledgeHang then
+		S.airT = S.airT + dt
+		S.peakFall = math.max(S.peakFall, -vel.Y)
+		if S.peakFall > 36 then S.rumble = math.max(S.rumble, clamp((S.peakFall - 36) / 60, 0, 1) * 0.55) end
+
+		-- Авто-захват уступа при недопрыге
+		if not locked and S.airT > 0.15 and vel.Y < 8 and sy > 0.1 and (S.t - S.ledgeCD) > 0.6 then
+			local fwd = V3(-sin(S.yaw), 0, -cos(S.yaw))
+			local wallHit = Workspace:Raycast(root.Position + V3(0, 2.2, 0), fwd * 2.5, rp)
+			local headClear = not Workspace:Raycast(root.Position + V3(0, 4.3, 0), fwd * 2.5, rp)
+			if wallHit and headClear and abs(wallHit.Normal.Y) < 0.25 then
+				local downLedge = Workspace:Raycast(V3(wallHit.Position.X, root.Position.Y + 4.2, wallHit.Position.Z) + fwd * 0.8, V3(0, -4.0, 0), rp)
+				if downLedge and downLedge.Normal.Y > 0.72 then
+					local dy = downLedge.Position.Y - root.Position.Y
+					if dy >= 0.4 and dy <= 3.2 then
+						S.ledgeHang = true
+						S.ledgeNormal = wallHit.Normal
+						S.ledgePos = V3(wallHit.Position.X, downLedge.Position.Y - 2.35, wallHit.Position.Z) + wallHit.Normal * 1.45
+						S.wallSide, S.wallT = 0, 0
+						playSFX(SFX_ID.CLOTH, 0.6, 0.9, C.root)
+						S.sh.parkour.pos:push(V3(0, -2.5, 0.8))
+						S.sh.parkour.rot:push(V3(0.8, 0, 0))
+					end
+				end
+			end
+		end
+
+		-- Wall Run
+		if not S.ledgeHang and not locked and S.airT > 0.08 and sy > 0.2 and (S.t - S.wallCD) > 0.35 and S.wallT < CFG.WALLRUN_TIME and vel.Y > -45 then
+			local right = V3(cos(S.yaw), 0, -sin(S.yaw))
+			local hitR = Workspace:Raycast(root.Position, right * 2.5, rp)
+			local hitL = Workspace:Raycast(root.Position, -right * 2.5, rp)
+			local chosen, side = nil, 0
+			if hitR and abs(hitR.Normal.Y) < 0.22 then chosen, side = hitR, 1
+			elseif hitL and abs(hitL.Normal.Y) < 0.22 then chosen, side = hitL, -1 end
+
+			if chosen and (chosen.Instance ~= S.lastWallInst or S.wallSide == side) then
+				if S.wallSide == 0 then
+					S.sh.parkour.rot:push(V3(0, 0, -side * 0.7))
+					playMaterialStep(0.9, 1.1)
+				end
+				S.wallSide = side
+				S.wallNormal = chosen.Normal
+				S.lastWallInst = chosen.Instance
+				S.wallT = S.wallT + dt
+				local tangent = chosen.Normal:Cross(V3(0, 1, 0)).Unit
+				if tangent:Dot(V3(-sin(S.yaw), 0, -cos(S.yaw))) < 0 then tangent = -tangent end
+				local targetVel = tangent * CFG.WALLRUN_SPEED
+				root.AssemblyLinearVelocity = V3(targetVel.X, math.max(vel.Y, -CFG.WALLRUN_GRAV), targetVel.Z)
+				S.peakFall = 0
+			else
+				S.wallSide = 0
+			end
+		else
+			S.wallSide = 0
+		end
+	elseif not inAir and not S.ledgeHang then
+		if S.airT > 0.14 then onLand(S.peakFall) end
+		S.airT, S.peakFall, S.wallSide, S.wallT = 0, 0, 0, 0
+	end
+
+	local airOn = S.airT > 0.08 and S.wallSide == 0 and S.vaultT <= 0 and not S.ledgeHang
+	S.airW = lerp(S.airW, airOn and 1 or 0, damp(airOn and 16 or 12, dt))
+	S.vy = lerp(S.vy, vel.Y, damp(12, dt))
+	S.riseK = sstep((S.vy + 12) / 34)
+
+	local rollPitch = 0
+	if S.rollT > 0 then
+		S.rollT = math.max(0, S.rollT - dt)
+		local k = 1 - (S.rollT / S.rollDur)
+		rollPitch = -k * 2 * PI
+	end
+
+	-- Веса режимов
+	S.seatW  = approach(S.seatW, seated, 8, dt)
+	S.climbW = approach(S.climbW, climbing, 10, dt)
+	S.swimW  = approach(S.swimW, swimming, 6, dt)
+	S.toolW  = approach(S.toolW, C.tool ~= nil and not seated and not S.ledgeHang, 9, dt)
+	S.deadW  = approach(S.deadW, S.dead, 2.2, dt)
+	S.zoomW  = approach(S.zoomW, S.zoom and not S.dead, 11, dt)
+	S.slideW = approach(S.slideW, S.slideT > 0, 14, dt)
+	S.wallW  = approach(S.wallW, S.wallSide ~= 0, 12, dt)
+	S.ledgeW = approach(S.ledgeW, S.ledgeHang, 15, dt)
+	S.vaultW = approach(S.vaultW, S.vaultT > 0, 18, dt)
+	S.dashW  = approach(S.dashW, S.dashT > 0, 16, dt)
+	S.rollW  = approach(S.rollW, S.rollT > 0, 16, dt)
+	S.cph = S.cph + dt * abs(vel.Y) * 0.7
+	S.sph = S.sph + dt * (2.2 + S.spd * 0.18)
+
+	if S.t - S.dashCD >= CFG.DASH_COOLDOWN and btn.dash.cooldown and not S.exhausted then syncToggles() end
+
+	-- Пружины движения
+	local mo = sh.motion
+	local ar = clamp(S.af * 0.00045, -0.05, 0.05)
+	local wallTilt = S.wallW * (S.wallSide ~= 0 and -S.wallSide or 0) * 0.24
+	local slideTilt = S.slideW * -0.10
+	mo.rot.target = V3(
+		ar - 0.022 * S.sprintK * S.moveW - 0.06 * S.slideW,
+		0,
+		clamp(-S.vs * 0.0022 + S.yawRate * 0.0065 - S.as * 0.0004, -0.09, 0.09) + wallTilt + slideTilt
+	)
+	mo.pos.target = V3(
+		clamp(S.yawRate * 0.003, -0.05, 0.05),
+		-clamp(S.pitchRate, -6, 6) * 0.003,
+		clamp(S.af * 0.0006, -0.07, 0.07)
+	)
+	S.landS:step(dt); S.jumpS:step(dt); S.recoil:step(dt)
+	S.sway.target = V3(clamp(-S.pitchRate * 0.02, -0.3, 0.3), clamp(S.yawRate * 0.02, -0.35, 0.35), 0)
+	S.sway:step(dt)
+
+	local ph, rk, sk, mw = S.phase, S.runK, S.sprintK, S.moveW
+	local k = mw * (1 - S.airW) * (1 - 0.45 * S.crouchW) * (1 - 0.65 * S.zoomW) * (1 - S.slideW) * (1 - S.wallW) * (1 - S.ledgeW)
+	local aV = lerp(lerp(0.028, 0.055, rk), 0.090, sk)
+	local aX = lerp(lerp(0.028, 0.045, rk), 0.070, sk)
+	local aR = lerp(lerp(0.008, 0.015, rk), 0.028, sk)
+	local aP = lerp(lerp(0.004, 0.008, rk), 0.016, sk)
+	local aZ = lerp(0.012, 0.040, rk)
+	local bobP = V3(aX * sin(ph) * k, aV * cos(2 * ph) * k, aZ * sin(2 * ph) * k)
+	local bobR = V3(aP * cos(2 * ph) * k, aR * 0.8 * sin(ph) * k, -aR * sin(ph) * k + noise(t * 3.3, 0.37) * 0.006 * sk * k)
+
+	local bi = (1 - mw) * (1 - S.airW) * (1 - 0.55 * S.zoomW)
+	local stress = 1 + (1 - S.hp) * 1.6 + fatigue1 * 1.1 + fatigue2 * 1.4
+	local bt = t * (1.4 + (1 - S.hp) * 1.2 + fatigue1 * 1.5)
+	local idleP = V3(noise(t * 0.35, 1.37) * 0.012 * bi, sin(bt - 0.4) * 0.010 * stress * bi * (1 + 0.4 * S.crouchW), 0)
+	local idleR = V3(
+		sin(bt) * 0.0035 * stress * bi + noise(t * 0.5, 2.71) * 0.003 * bi,
+		noise(t * 0.3, 5.13) * 0.003 * bi,
+		noise(t * 0.35, 9.77) * 0.004 * bi
+	)
+
+	local sw, cl = S.swimW, S.climbW
+	local waterP = V3(0, sin(t * 1.7) * 0.05 * sw, 0)
+	local waterR = V3(sin(t * 1.2 + 1) * 0.012, noise(t * 0.5, 3.3) * 0.02, sin(t * 1.05) * 0.03) * sw
+	local climbP = V3(sin(S.cph) * 0.025 * cl, 0, 0)
+	local climbR = V3(0, 0, sin(S.cph) * 0.03 * cl)
+
+	local sprintP = V3(noise(t * 9, 0.77), noise(t * 11, 1.91), 0) * (0.012 * sk * mw + 0.018 * S.slideW)
+	S.rumble = S.rumble * math.exp(-5 * dt)
+	local ra = S.rumble
+	local rumP = V3(noise(t * 38, 1.13), noise(t * 41, 2.27), 0) * (0.05 * ra)
+	local rumR = V3(noise(t * 35, 3.31) * 0.03, noise(t * 37, 4.43) * 0.02, noise(t * 33, 5.59) * 0.045) * ra
+
+	local dw = S.deadW
+	local deadP = V3(0, -1.1 * dw, 0)
+	local deadR = V3(-0.25 * dw, 0, 1.25 * dw)
+
+	local pos, rot = V3(0, 0, 0), V3(0, 0, 0)
+	for _, s in pairs(sh) do
+		pos = pos + s.pos:step(dt)
+		rot = rot + s.rot:step(dt)
+	end
+	pos = pos + bobP + idleP + waterP + climbP + sprintP + rumP
+	rot = rot + bobR + idleR + waterR + climbR + rumR
+	pos, rot = pos * (CFG.SHAKE * (1 - 0.5 * S.zoomW)), rot * (CFG.SHAKE * (1 - 0.5 * S.zoomW))
+
+	local downK = sstep(clamp(-S.camPitch / CFG.PITCH_LIMIT, 0, 1))
+	local eyeFwd = CFG.EYE_FORWARD + CFG.EYE_DOWN_FWD * (downK ^ 1.15)
+	local eyeUp  = CFG.EYE_DOWN_UP * downK
+	pos = pos + deadP + V3(0, eyeUp, -eyeFwd)
+	rot = rot + deadR
+
+	local crouchDrop = C.r15 and (0.35 * S.slideW) or (1.05 * S.crouchW + 0.35 * S.slideW)
+	local rollDrop = sin(clamp(S.rollT / math.max(S.rollDur, 0.01), 0, 1) * PI) * 1.45
+	local eye = root.Position + V3(0, C.baseEye - crouchDrop - rollDrop, 0)
+	if dw > 0.01 and C.head and C.head.Parent then eye = eye:Lerp(C.head.Position, dw) end
+
+	S.fovKick = S.fovKick * math.exp(-6 * dt)
+	local fallF = clamp(-S.vy, 0, 100) / 100 * 10 * S.airW
+	local baseFov = lerp(CFG.FOV, CFG.FOV_ZOOM, S.zoomW)
+	local stamPulse = fatigue2 > 0 and sin(t * 5) * 1.4 * fatigue2 or 0
+	local tf = baseFov + CFG.FOV_SPRINT * (sprintAmt * mw + 0.6 * S.slideW + 0.4 * S.wallW) + fallF + S.fovKick + stamPulse - 4 * S.crouchW - 10 * dw
+	Cam.FieldOfView = lerp(Cam.FieldOfView, tf, damp(9, dt))
+
+	Cam.CFrame = CF(eye) * ANG(0, S.camYaw + rot.Y, 0) * CF(pos) * ANG(S.camPitch + rot.X + rollPitch, 0, rot.Z)
+
+	if S.flashlight then
+		ensureFlashlight()
+		if lightPart then lightPart.CFrame = Cam.CFrame * CF(0.25, -0.2, -0.4) end
+	end
+	if crossRing then
+		local spread = 16 + S.spd * 0.45 + S.airW * 10 - S.zoomW * 8
+		crossRing.Size = UDim2.fromOffset(spread, spread)
+		crossRingStroke.Transparency = lerp(0.75, 0.35, S.zoomW)
+	end
+
+	for _, p in ipairs(C.hide) do p.LocalTransparencyModifier = 1 end
+
+	local ext = stopBaseAnimations()
+	if not ext then applyPose(computePose(t)) end
+end
+
+local function steppedSync()
+	if not C.ready then return end
+	if not stopBaseAnimations() then applyPose(computePose(S.t)) end
+end
+
+-- ============================================================ ПЕРСОНАЖ
+local RIG = {
+	R15 = {
+		root = "Root", waist = "Waist", neck = "Neck",
+		rSh = "RightShoulder", lSh = "LeftShoulder", rEl = "RightElbow", lEl = "LeftElbow",
+		rWr = "RightWrist", lWr = "LeftWrist", rHip = "RightHip", lHip = "LeftHip",
+		rKn = "RightKnee", lKn = "LeftKnee", rAnk = "RightAnkle", lAnk = "LeftAnkle",
+	},
+	R6 = {
+		root = "RootJoint", neck = "Neck",
+		rSh = "Right Shoulder", lSh = "Left Shoulder", rHip = "Right Hip", lHip = "Left Hip",
+	},
+}
+
+local function disableDefaultControls()
+	task.spawn(function()
+		local ps = LP:WaitForChild("PlayerScripts")
+		local mod = ps:WaitForChild("PlayerModule", 20)
+		if mod then
+			local ok, pm = pcall(require, mod)
+			if ok and pm and pm.GetControls then
+				pcall(function() pm:GetControls():Disable() end)
+			end
+		end
+	end)
+end
+
+local function setupCharacter(char)
+	for _, c in ipairs(C.conns or {}) do c:Disconnect() end
+	C = { conns = {}, char = char, ready = false }
+	local keepLight = S.flashlight
+	S = freshState()
+	S.flashlight = keepLight
+	mgFrame.Visible = false
+	for _, tr in pairs(touches) do if tr.kind == "stick" then stickEnd() end end
+	syncToggles()
+	disableDefaultControls()
+
+	local hum = char:WaitForChild("Humanoid", 15)
+	local root = char:WaitForChild("HumanoidRootPart", 15)
+	if not hum or not root then return end
+	local r15 = hum.RigType == Enum.HumanoidRigType.R15
+	if r15 then
+		char:WaitForChild("LeftFoot", 10); char:WaitForChild("RightHand", 10)
+	else
+		char:WaitForChild("Torso", 10); char:WaitForChild("Left Leg", 10)
+	end
+	task.wait()
+
+	-- Отключаем стандартные звуки шагов/прыжка Roblox, чтобы не двоились с нашими
+	for _, nm in ipairs({ "Running", "Jumping", "Landing" }) do
+		local ds = root:FindFirstChild(nm)
+		if ds and ds:IsA("Sound") then ds.Volume = 0 end
+	end
+
+	local function conn(sig, fn) C.conns[#C.conns + 1] = sig:Connect(fn) end
+
+	local byName = {}
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("Motor6D") then byName[d.Name] = d end
+	end
+	local J = {}
+	for key, nm in pairs(r15 and RIG.R15 or RIG.R6) do
+		local m = byName[nm]
+		if m then
+			local rot = m.C0 - m.C0.Position
+			J[key] = { m = m, rot = rot, inv = rot:Inverse() }
+		end
+	end
+
+	local head = char:FindFirstChild("Head")
+	C.hum, C.root, C.head, C.r15, C.J = hum, root, head, r15, J
+	C.hipBase = hum.HipHeight
+	C.drop = r15 and hum.HipHeight * 0.42 or 0.42
+	C.baseEye = head and clamp(head.Position.Y - root.Position.Y, 1.2, 3) or 1.55
+	C.ws = { base = hum.WalkSpeed, mult = 1, written = nil }
+	C.animator = hum:FindFirstChildOfClass("Animator")
+	C.lastHp = hum.Health
+	S.hp = clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+	local _, ry = root.CFrame:ToEulerAnglesYXZ()
+	S.yaw, S.camYaw, S.bodyYaw = ry, ry, ry
+
+	hum.AutoRotate = false
+	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+
+	local function refreshHide()
+		local list = {}
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BasePart") and (d.Name == "Head" or d:FindFirstAncestorOfClass("Accessory")) then
+				list[#list + 1] = d
+			end
+		end
+		C.hide = list
+	end
+	refreshHide()
+	conn(char.DescendantAdded, function(d)
+		if d:IsA("Animator") and d.Parent == hum then C.animator = d end
+		task.defer(refreshHide)
+	end)
+
+	local function killAnimate()
+		local an = char:FindFirstChild("Animate")
+		if an and an:IsA("LocalScript") then an.Disabled = true end
+	end
+	killAnimate()
+	conn(char.ChildAdded, function(ch)
+		if ch.Name == "Animate" then task.defer(killAnimate) end
+		if ch:IsA("Tool") then
+			C.tool = ch; onEquip(); conn(ch.Activated, onToolUse)
+		end
+	end)
+	conn(char.ChildRemoved, function(ch) if ch == C.tool then C.tool = nil end end)
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then C.tool = tool; conn(tool.Activated, onToolUse) end
+
+	conn(hum.StateChanged, function(_, new)
+		if new == HST.Jumping then onJump() end
+	end)
+	conn(hum.HealthChanged, function(h)
+		local d = C.lastHp - h
+		C.lastHp = h
+		S.hp = clamp(h / math.max(hum.MaxHealth, 1), 0, 1)
+		if d > 0.5 then onHurt(d) end
+	end)
+	conn(hum.Died, function()
+		S.dead = true
+		S.crouch, S.sprint, S.jumpHeld, S.zoom, S.freeLook = false, false, false, false, false
+		S.slideT, S.dashT, S.vaultT, S.wallSide, S.rollT, S.ledgeHang, S.mgActive = 0, 0, 0, 0, 0, false, false
+		mgFrame.Visible = false
+		S.stickX, S.stickY = 0, 0
+		syncToggles()
+	end)
+
+	C.ready = true
+end
+
+-- ============================================================ ЗАПУСК
+do
+	local pg = LP:WaitForChild("PlayerGui")
+	local function hook(g)
+		if g.Name == "TouchGui" and g:IsA("ScreenGui") then
+			g.Enabled = false
+			g:GetPropertyChangedSignal("Enabled"):Connect(function() if g.Enabled then g.Enabled = false end end)
+		end
+	end
+	for _, g in ipairs(pg:GetChildren()) do hook(g) end
+	pg.ChildAdded:Connect(hook)
+end
+
+if UIS.MouseEnabled and not UIS.TouchEnabled then UIS.MouseIconEnabled = false end
+
+RunService.Stepped:Connect(steppedSync)
+RunService:BindToRenderStep("EpicFP_Update", Enum.RenderPriority.Camera.Value + 1, step)
+LP.CharacterAdded:Connect(setupCharacter)
+if LP.Character then task.spawn(setupCharacter, LP.Character) end
